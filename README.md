@@ -29,7 +29,7 @@ Computational lithography sits at the heart of modern semiconductor manufacturin
 
 **nanoOPC** bridges this gap from first principles with zero legacy baggage:
 
-- **Native OASIS & GDSII Precision**: Built directly on [`layouttk`](https://docs.rs/layouttk/0.5.0/layouttk/) (Rust) for exact integer-DBU layout I/O, hierarchy resolution, ROI clipping, boolean/offset MRC checks, and multi-layer comparison OASIS export.
+- **Native OASIS & GDSII Precision**: Built directly on [`layouttk`](https://github.com/nanoOPC/layouttk) (Rust) for exact integer-DBU layout I/O, hierarchy resolution, ROI clipping, boolean/offset MRC checks, and multi-layer comparison OASIS export.
 - **Blazing-Fast Rust Numerical Core**: Multi-threaded 2D FFT (`rustfft` + `rayon`) Hopkins/SOCS optical simulation with **exact dual-space TCC eigen-decomposition** (`< 1e-9` vs Abbe) and **exact analytical adjoint (VJP)** (`< 1e-7` vs finite differences) — optimizing masks in **10–120 ms** on CPU.
 - **Six Out-of-the-Box Paper-Backed OPC & ILT Solvers**: Published methods with documented adaptations, IEEE citations, DOI links, and BibTeX in the code, CLI, MCP, and GUI.
 - **Pure-Rust Cross-Platform Native GUI**: Single standalone `eframe`/`egui` binary (~7 MB, zero Qt/LGPL dependency) for **macOS, Linux, and Windows** to interactively inspect original OASIS, segmentation points, MEPs, EPE vectors, aerial images, PVBand corners, and paper citation cards.

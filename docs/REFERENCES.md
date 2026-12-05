@@ -83,7 +83,7 @@ Rust 的实际依赖版本见 [Cargo.lock](../Cargo.lock)，Python API 依赖见
 
 | 引用 | 使用关系及上游 |
 | --- | --- |
-| <a id="layouttk"></a> **layouttk** | 直接依赖，版图 I/O、层级、DBU 几何及导出。[v0.5.0 源代码](https://docs.rs/crate/layouttk/0.5.0/source/) · [v0.5.0 API](https://docs.rs/layouttk/0.5.0/layouttk/) |
+| <a id="layouttk"></a> **layouttk** | 直接依赖，版图 I/O、层级、DBU 几何及导出。[项目源代码](https://github.com/nanoOPC/layouttk) · [v0.5.0 API](https://docs.rs/layouttk/0.5.0/layouttk/) |
 | <a id="clipper2"></a> **Clipper2 Rust** | 由 layouttk 引入的多边形布尔与偏置内核。[Rust 移植](https://github.com/larsbrubaker/clipper2-rust) · [Angus Johnson 的 Clipper2 原版](https://github.com/AngusJohnson/Clipper2) |
 | <a id="rustfft"></a> **RustFFT** | 直接依赖，一维 FFT。[上游 API](https://docs.rs/rustfft/6.4.1/rustfft/) |
 | <a id="rayon"></a> **Rayon** | 直接依赖，分块、光学和部分栅格运算的共享并行执行。[线程池 API](https://docs.rs/rayon/1.12.0/rayon/struct.ThreadPool.html#method.install) |

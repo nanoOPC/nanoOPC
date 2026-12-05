@@ -29,7 +29,7 @@
 
 **nanoOPC** 抛弃历史包袱，从第一性原理重新设计：
 
-- **原生 OASIS / GDSII 整数精度**：底层直接集成 Rust [`layouttk`](https://docs.rs/layouttk/0.5.0/layouttk/)，在整数 DBU 网格上完成版图读写、层级解析、ROI 裁剪、布尔/偏置 MRC 检查与多图层对比 OASIS 导出。
+- **原生 OASIS / GDSII 整数精度**：底层直接集成 Rust [`layouttk`](https://github.com/nanoOPC/layouttk)，在整数 DBU 网格上完成版图读写、层级解析、ROI 裁剪、布尔/偏置 MRC 检查与多图层对比 OASIS 导出。
 - **高性能 Rust 数值引擎**：基于 `rustfft` + `rayon` 的多线程二维 FFT，采用**精确对偶空间 TCC 特征分解**构建 Hopkins/SOCS 核（满秩与 Abbe 误差 `< 1e-9`），并提供**精确解析伴随梯度（Adjoint / VJP）**（有限差分校验 `< 1e-7`），CPU 上单次完整优化仅需 **10–120 ms**。
 - **6 个开箱即用的学术论文求解器**：基于公开文献及项目改编，内置 IEEE 引用、DOI 链接与 BibTeX。
 - **纯 Rust 跨平台原生桌面 GUI**：基于 `eframe`/`egui` + `rfd` 构建的单文件原生二进制（约 7 MB，零 Qt / LGPL 依赖），原生支持 **macOS、Linux、Windows**，交互式检视原始 OASIS、Segmentation Points、MEPs、EPE 矢量、空间像、PVBand 工艺窗口与论文引用卡片。
