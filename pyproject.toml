@@ -1,0 +1,75 @@
+[build-system]
+requires = ["maturin>=1.8,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "nanoopc"
+version = "0.4.0"
+description = "Modern high-performance computational lithography (OPC & ILT) teaching, research, and AI-agent platform"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { file = "LICENSE" }
+authors = [{ name = "nanoOPC contributors" }]
+keywords = ["opc", "ilt", "computational-lithography", "oasis", "gdsii", "eda", "semiconductor", "rust"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "Intended Audience :: Education",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Rust",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Electronic Design Automation (EDA)",
+    "Topic :: Scientific/Engineering :: Physics",
+]
+dependencies = [
+    "click>=8.1",
+    "layouttk>=0.5.0",
+    "numpy>=1.26",
+]
+
+[project.optional-dependencies]
+torch = [
+    "torch>=2.4",
+]
+
+[dependency-groups]
+dev = [
+    "maturin>=1.8",
+    "pytest>=8.3",
+    "ruff>=0.9",
+]
+
+[project.scripts]
+nanoopc = "nanoopc.cli:main"
+nanoopc-mcp = "nanoopc.mcp_server:main"
+
+[tool.maturin]
+manifest-path = "crates/nanoopc-py/Cargo.toml"
+python-source = "python"
+module-name = "nanoopc._core"
+features = ["pyo3/extension-module"]
+include = [
+    { path = "docs/**/*.md", format = "sdist" },
+    { path = "docs/references.bib", format = "sdist" },
+    { path = "docs/assets/*.svg", format = "sdist" },
+    { path = "README.zh-CN.md", format = "sdist" },
+    { path = "THIRD_PARTY_NOTICES.md", format = "sdist" },
+    { path = "examples/README*.md", format = "sdist" },
+    { path = "examples/scripts/*.py", format = "sdist" },
+    { path = "examples/layouts/**/*", format = "sdist" },
+]
+
+[tool.pytest.ini_options]
+addopts = "-ra"
+testpaths = ["tests/python"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+ignore = ["E501"]

@@ -1,0 +1,16 @@
+{
+  "file": "sky130_fd_sc_hd__inv_1.gds",
+  "license": "Apache-2.0",
+  "license_file": "LICENSE-APACHE-2.0.txt",
+  "openroad_copy": {
+    "byte_identical": true,
+    "repository": "https://github.com/The-OpenROAD-Project/OpenROAD",
+    "source_path": "src/odb/test/data/sky130_fd_sc_hd__inv_1.gds",
+    "source_revision": "c73a960e5aefe7674183f8f1d6c197f7aa486754"
+  },
+  "sha256": "18a9cfa399957c7c7b5fc75175e03fc921d56ecc6b8de8fae34ba301bb7914c4",
+  "source_path": "cells/inv/sky130_fd_sc_hd__inv_1.gds",
+  "source_repository": "https://github.com/google/skywater-pdk-libs-sky130_fd_sc_hd",
+  "source_revision": "ac7fb61f06e6470b94e8afdf7c25268f62fbd7b1",
+  "source_url": "https://raw.githubusercontent.com/google/skywater-pdk-libs-sky130_fd_sc_hd/ac7fb61f06e6470b94e8afdf7c25268f62fbd7b1/cells/inv/sky130_fd_sc_hd__inv_1.gds"
+}

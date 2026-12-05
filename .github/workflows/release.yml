@@ -1,0 +1,400 @@
+name: Release
+run-name: ${{ github.ref_type == 'tag' && github.event_name == 'push' && format('Release {0}', github.ref_name) || format('Package preview ({0})', github.ref_name) }}
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - ".github/workflows/release.yml"
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type == 'branch' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  version:
+    name: Verify package version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - id: version
+        shell: bash
+        run: |
+          python - <<'PY'
+          import os
+          import tomllib
+          from pathlib import Path
+
+          rust = tomllib.loads(Path("Cargo.toml").read_text(encoding="utf-8"))["workspace"]["package"]["version"]
+          python = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+          if rust != python:
+              raise SystemExit(f"Cargo version {rust} differs from Python version {python}")
+          if os.environ["GITHUB_EVENT_NAME"] == "push" and os.environ["GITHUB_REF_TYPE"] == "tag":
+              tag = os.environ["GITHUB_REF_NAME"]
+              if tag != f"v{rust}":
+                  raise SystemExit(f"Tag {tag} does not match project version v{rust}")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              print(f"version={rust}", file=output)
+          PY
+
+  verify:
+    name: Verify tagged revision
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: version
+    uses: ./.github/workflows/ci.yml
+
+  build-native-gui:
+    name: Build Click-to-Launch GUI (${{ matrix.target }})
+    needs: version
+    runs-on: ${{ matrix.os }}
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            platform: macos
+            arch_label: arm64
+            bin_name: nanoopc-gui
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+            platform: macos
+            arch_label: x86_64
+            bin_name: nanoopc-gui
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            platform: linux
+            arch_label: x86_64
+            bin_name: nanoopc-gui
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            platform: windows
+            arch_label: x86_64
+            bin_name: nanoopc-gui.exe
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux GUI build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libgtk-3-dev \
+            libxkbcommon-dev \
+            libgl1-mesa-dev \
+            pkg-config
+
+      - name: Install Rust toolchain & target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: release-gui-${{ matrix.target }}
+
+      - name: Build release native GUI binary
+        run: cargo build --release --locked -p nanoopc-gui --target ${{ matrix.target }}
+
+      - name: Package macOS click-to-launch nanoOPC.app + DMG
+        if: matrix.platform == 'macos'
+        shell: bash
+        run: |
+          set -euo pipefail
+          STAGE="dist-gui/dmg-stage"
+          APP="${STAGE}/nanoOPC.app"
+          mkdir -p "${APP}/Contents/MacOS" "${APP}/Contents/Resources/examples/layouts"
+
+          cp "target/${{ matrix.target }}/release/nanoopc-gui" "${APP}/Contents/MacOS/nanoopc-gui"
+          chmod +x "${APP}/Contents/MacOS/nanoopc-gui"
+          cp LICENSE README.md README.zh-CN.md THIRD_PARTY_NOTICES.md "${APP}/Contents/Resources/"
+          cp -r examples/layouts/canonical examples/layouts/sky130 "${APP}/Contents/Resources/examples/layouts/"
+
+          # Generate macOS AppIcon.icns directly from our original SVG icon
+          ICONSET="dist-gui/AppIcon.iconset"
+          mkdir -p "${ICONSET}"
+          qlmanage -t -s 1024 -o dist-gui docs/assets/nanoopc-icon.svg >/dev/null 2>&1 || true
+          BASE_PNG="dist-gui/nanoopc-icon.svg.png"
+          if [ -f "${BASE_PNG}" ]; then
+            for sz in 16 32 128 256 512; do
+              sips -z ${sz} ${sz} "${BASE_PNG}" --out "${ICONSET}/icon_${sz}x${sz}.png" >/dev/null
+              dbl=$((sz * 2))
+              sips -z ${dbl} ${dbl} "${BASE_PNG}" --out "${ICONSET}/icon_${sz}x${sz}@2x.png" >/dev/null
+            done
+            iconutil -c icns "${ICONSET}" -o "${APP}/Contents/Resources/AppIcon.icns" || true
+          fi
+
+          cat > "${APP}/Contents/Info.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key><string>nanoOPC</string>
+            <key>CFBundleDisplayName</key><string>nanoOPC</string>
+            <key>CFBundleIdentifier</key><string>io.github.nanoopc.nanoopc</string>
+            <key>CFBundleVersion</key><string>${VERSION}</string>
+            <key>CFBundleShortVersionString</key><string>${VERSION}</string>
+            <key>CFBundleExecutable</key><string>nanoopc-gui</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleIconFile</key><string>AppIcon</string>
+            <key>NSHighResolutionCapable</key><true/>
+            <key>LSMinimumSystemVersion</key><string>12.0</string>
+            <key>CFBundleDocumentTypes</key>
+            <array>
+              <dict>
+                <key>CFBundleTypeName</key><string>IC Layout (OASIS / GDSII)</string>
+                <key>CFBundleTypeRole</key><string>Viewer</string>
+                <key>CFBundleTypeExtensions</key>
+                <array><string>oas</string><string>oasis</string><string>gds</string><string>gdsii</string></array>
+              </dict>
+            </array>
+          </dict>
+          </plist>
+          PLIST
+
+          # Ad-hoc sign so Apple Silicon & Intel macOS execute the bundle cleanly
+          codesign --force --deep --sign - "${APP}"
+
+          # Build drag-to-Applications DMG
+          ln -s /Applications "${STAGE}/Applications"
+          DMG_NAME="nanoOPC-${VERSION}-macos-${{ matrix.arch_label }}.dmg"
+          hdiutil create -volname "nanoOPC ${VERSION}" -srcfolder "${STAGE}" -ov -format UDZO "dist-gui/${DMG_NAME}"
+
+      - name: Package Linux click-to-launch archive with .desktop launcher
+        if: matrix.platform == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          PKG="nanoOPC-${VERSION}-linux-x86_64"
+          DIR="dist-gui/${PKG}"
+          mkdir -p "${DIR}/examples/layouts"
+          cp "target/${{ matrix.target }}/release/nanoopc-gui" "${DIR}/"
+          chmod +x "${DIR}/nanoopc-gui"
+          cp docs/assets/nanoopc-icon.svg LICENSE README.md README.zh-CN.md THIRD_PARTY_NOTICES.md "${DIR}/"
+          cp -r examples/layouts/canonical examples/layouts/sky130 "${DIR}/examples/layouts/"
+
+          cat > "${DIR}/run-nanoopc.sh" <<'SH'
+          #!/usr/bin/env bash
+          DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+          exec "${DIR}/nanoopc-gui" "$@"
+          SH
+          chmod +x "${DIR}/run-nanoopc.sh"
+
+          cat > "${DIR}/nanoopc.desktop" <<'DESKTOP'
+          [Desktop Entry]
+          Type=Application
+          Name=nanoOPC
+          Comment=Computational Lithography (OPC & ILT) Workbench
+          Exec=./nanoopc-gui %f
+          Icon=nanoopc-icon
+          Terminal=false
+          Categories=Science;Engineering;Education;
+          DESKTOP
+
+          tar -C dist-gui -czf "dist-gui/${PKG}.tar.gz" "${PKG}"
+
+      - name: Package Windows click-to-launch zip archive (zero console window)
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          $pkg = "nanoOPC-$env:VERSION-windows-x86_64"
+          $dir = "dist-gui\$pkg"
+          New-Item -ItemType Directory -Force -Path "$dir\examples\layouts" | Out-Null
+          Copy-Item "target\${{ matrix.target }}\release\nanoopc-gui.exe" "$dir\nanoOPC.exe"
+          Copy-Item LICENSE, README.md, README.zh-CN.md, THIRD_PARTY_NOTICES.md "$dir\"
+          Copy-Item -Recurse examples\layouts\canonical, examples\layouts\sky130 "$dir\examples\layouts\"
+          Compress-Archive -Path $dir -DestinationPath "dist-gui\$pkg.zip" -Force
+
+      - name: Upload GUI release archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: gui-${{ matrix.target }}
+          if-no-files-found: error
+          path: |
+            dist-gui/*.dmg
+            dist-gui/*.tar.gz
+            dist-gui/*.zip
+
+  build-python-wheels:
+    name: Build Python ABI3 Wheel (${{ matrix.os }} / ${{ matrix.target }})
+    needs: version
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64
+            manylinux: auto
+          - os: macos-15
+            target: aarch64
+            manylinux: ""
+          - os: macos-15-intel
+            target: x86_64
+            manylinux: ""
+          - os: windows-latest
+            target: x64
+            manylinux: ""
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build wheel with maturin-action
+        uses: PyO3/maturin-action@v1
+        with:
+          target: ${{ matrix.target }}
+          args: --release --locked --out dist-wheels
+          manylinux: ${{ matrix.manylinux }}
+
+      - name: Install the built wheel and smoke-test the CLI
+        run: |
+          python -c "import pathlib, subprocess, sys; wheel, = pathlib.Path('dist-wheels').glob('*.whl'); subprocess.check_call([sys.executable, '-m', 'pip', 'install', str(wheel)])"
+          nanoopc describe --json
+
+      - name: Package stitched EPE demonstration
+        if: matrix.os == 'ubuntu-latest'
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          python examples/scripts/tiled_epe_demo.py --output-dir out/epe_demo
+          python -m zipfile -c "dist-wheels/nanoOPC-${VERSION}-epe-demo.zip" out/epe_demo docs/TILING.md docs/REFERENCES.md docs/references.bib
+
+      - name: Upload EPE demonstration
+        if: matrix.os == 'ubuntu-latest'
+        uses: actions/upload-artifact@v4
+        with:
+          name: epe-demo
+          path: dist-wheels/*-epe-demo.zip
+          if-no-files-found: error
+
+      - name: Upload Python wheel
+        uses: actions/upload-artifact@v4
+        with:
+          name: wheels-${{ matrix.os }}-${{ matrix.target }}
+          path: dist-wheels/*.whl
+          if-no-files-found: error
+
+  build-sdist:
+    name: Build Python Source Distribution
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build sdist with maturin-action
+        uses: PyO3/maturin-action@v1
+        with:
+          command: sdist
+          args: --out dist-sdist
+
+      - name: Upload sdist
+        uses: actions/upload-artifact@v4
+        with:
+          name: sdist
+          path: dist-sdist/*.tar.gz
+          if-no-files-found: error
+
+  assemble:
+    name: Validate and assemble release assets
+    needs: [version, build-native-gui, build-python-wheels, build-sdist]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Verify the asset set and generate SHA-256 checksums
+        working-directory: release-assets
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        shell: bash
+        run: |
+          for suffix in macos-arm64.dmg macos-x86_64.dmg linux-x86_64.tar.gz windows-x86_64.zip; do
+            test -s "nanoOPC-${VERSION}-${suffix}"
+          done
+          test -s "nanoOPC-${VERSION}-epe-demo.zip"
+          python3 -m zipfile -t "nanoOPC-${VERSION}-epe-demo.zip"
+          shopt -s nullglob
+          wheels=(nanoopc-*-cp311-abi3-*.whl)
+          sdists=(nanoopc-*.tar.gz)
+          test "${#wheels[@]}" -eq 4
+          test "${#sdists[@]}" -eq 1
+          sha256sum -- * > SHA256SUMS.txt
+          sha256sum --check SHA256SUMS.txt
+
+      - name: Upload verified release assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-assets
+          path: release-assets/
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [verify, assemble]
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    permissions:
+      contents: write
+    steps:
+      - name: Download verified assets
+        uses: actions/download-artifact@v4
+        with:
+          name: release-assets
+          path: release-assets
+
+      - name: Verify downloaded checksums
+        working-directory: release-assets
+        run: sha256sum --check SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          body: |
+            ## nanoOPC ${{ github.ref_name }}
+
+            Cross-platform click-to-launch release of **nanoOPC** — 100% pure-Rust computational lithography (OPC & ILT) workbench, Python SDK (`cp311-abi3` wheels), Agent CLI, and MCP server.
+
+            ### Click-to-Launch Desktop Downloads (Zero Dependencies)
+            - **macOS Apple Silicon**: `nanoOPC-*-macos-arm64.dmg` — open `.dmg` & drag `nanoOPC.app` to Applications.
+            - **macOS Intel**: `nanoOPC-*-macos-x86_64.dmg` — open `.dmg` & drag `nanoOPC.app` to Applications.
+              *(Note for unsigned open-source macOS builds: on first launch, right-click → Open or run `xattr -dr com.apple.quarantine /Applications/nanoOPC.app`.)*
+            - **Windows x86_64**: `nanoOPC-*-windows-x86_64.zip` — unzip & double-click `nanoOPC.exe` (pure native GUI, no console window).
+            - **Linux x86_64**: `nanoOPC-*-linux-x86_64.tar.gz` — extract & run `./nanoopc-gui` or `./run-nanoopc.sh`.
+
+            ### Python SDK, CLI & MCP Wheels (`cp311-abi3`)
+            - Pre-built wheels for Python 3.11+ on Linux, macOS (`arm64` / `x86_64`), and Windows, plus source distribution (`.tar.gz`).
+            - Verified **0 GPL / 0 LGPL-only / 0 commercial EDA IP** across all 460+ transitive crates (`THIRD_PARTY_NOTICES.md` bundled inside every archive).
+            - Full integrity checksums in `SHA256SUMS.txt`.
+
+            ### Tiled OPC demonstration
+            - Download `nanoOPC-*-epe-demo.zip` for the synthetic contact targets, stitched mask, layered OASIS review, per-site EPE report, and project references.
+          files: release-assets/*

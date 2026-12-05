@@ -1,0 +1,27 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/nanoopc-core",
+    "crates/nanoopc-py",
+    "crates/nanoopc-gui",
+]
+
+[workspace.package]
+version = "0.4.0"
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+layouttk = { version = "0.5.0", default-features = false }
+nalgebra = "0.34"
+num-complex = "0.4"
+rayon = "1.11"
+rustfft = "6.4"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1

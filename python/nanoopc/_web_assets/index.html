@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>nanoOPC Layout Review</title>
+  <link rel="stylesheet" href="./review.css">
+  <script src="./review.js" defer></script>
+</head>
+<body>
+  <header class="header">
+    <div class="title"><strong>nanoOPC</strong><h1>Layout review</h1></div>
+    <label class="open-file">Open layout
+      <input id="layout-file" type="file" accept=".oas,.oasis,.gds,.gdsii">
+    </label>
+  </header>
+  <main class="workspace">
+    <aside class="layers-panel" aria-label="Layout controls">
+      <div id="filename" class="filename">No layout open</div>
+      <label class="cell-field" for="cell">Cell</label>
+      <select id="cell" disabled></select>
+      <h2>Layers</h2>
+      <div id="layers" class="layer-list"></div>
+    </aside>
+    <section class="viewport" aria-label="Layout viewport">
+      <div class="toolbar">
+        <div class="zoom-controls" aria-label="Zoom controls">
+          <button id="zoom-out" type="button" aria-label="Zoom out" disabled>−</button>
+          <button id="fit" type="button" disabled>Fit</button>
+          <button id="zoom-in" type="button" aria-label="Zoom in" disabled>+</button>
+        </div>
+        <div class="ruler-controls">
+          <button id="ruler" type="button" aria-pressed="false" aria-controls="view" title="Toggle ruler (R)" disabled>Ruler</button>
+          <label class="snap-option" title="Snap ruler endpoints to nearby visible polygon edges">
+            <input id="snap" type="checkbox" checked disabled>Snap to segment
+          </label>
+          <button id="clear" type="button" title="Clear ruler (Esc)" disabled>Clear ruler</button>
+        </div>
+        <span id="view-help" class="view-help">Drag to pan · Scroll to zoom</span>
+      </div>
+      <div class="canvas-shell">
+        <canvas id="view" tabindex="0" aria-label="Layout geometry, use arrow keys and Enter to place ruler points" aria-describedby="view-help"></canvas>
+        <p id="empty" class="empty-state">Open an OASIS or GDSII file.</p>
+      </div>
+      <footer class="viewport-footer">
+        <output id="measurement" aria-label="Ruler measurement">Ruler off</output>
+        <span id="scale"></span>
+      </footer>
+    </section>
+  </main>
+  <div id="status" class="status" role="status" aria-live="polite" hidden></div>
+</body>
+</html>

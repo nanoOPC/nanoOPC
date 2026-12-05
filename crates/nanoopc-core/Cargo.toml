@@ -1,0 +1,16 @@
+[package]
+name = "nanoopc-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "High-performance Rust computational lithography (OPC & ILT) core engine"
+
+[dependencies]
+layouttk.workspace = true
+nalgebra.workspace = true
+num-complex.workspace = true
+rayon.workspace = true
+rustfft.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

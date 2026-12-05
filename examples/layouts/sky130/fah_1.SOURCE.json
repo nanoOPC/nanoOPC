@@ -1,0 +1,11 @@
+{
+  "file": "sky130_fd_sc_hd__fah_1.gds",
+  "license": "Apache-2.0",
+  "license_file": "LICENSE-APACHE-2.0.txt",
+  "sha256": "496916bf8644a88480f16114f2e47287d392440120382d9d3f870dc32483eaed",
+  "source_path": "cells/fah/sky130_fd_sc_hd__fah_1.gds",
+  "source_repository": "https://github.com/google/skywater-pdk-libs-sky130_fd_sc_hd",
+  "source_revision": "ac7fb61f06e6470b94e8afdf7c25268f62fbd7b1",
+  "source_url": "https://raw.githubusercontent.com/google/skywater-pdk-libs-sky130_fd_sc_hd/ac7fb61f06e6470b94e8afdf7c25268f62fbd7b1/cells/fah/sky130_fd_sc_hd__fah_1.gds",
+  "top_cell": "sky130_fd_sc_hd__fah_1"
+}

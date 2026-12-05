@@ -1,0 +1,17 @@
+[package]
+name = "nanoopc-gui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Cross-platform pure-Rust native desktop GUI (eframe/egui) for nanoOPC"
+
+[[bin]]
+name = "nanoopc-gui"
+path = "src/main.rs"
+
+[dependencies]
+eframe = "0.33"
+egui = "0.33"
+nanoopc-core = { path = "../nanoopc-core" }
+rfd = "0.15"
+serde_json.workspace = true
