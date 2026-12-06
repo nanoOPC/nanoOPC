@@ -61,6 +61,37 @@ TOOLS: list[dict[str, Any]] = [
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
+        "name": "list_templates",
+        "description": "List paired lithography model + layout benchmark templates (32nm M1, 70nm Via Quasar, Dipole Iso-Dense, SKY130 KrF/VTR, canonical).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "inspect_template",
+        "description": "Inspect a paired (optical model + layout) benchmark template and measure its unoptimized baseline printability.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"template_id": {"type": "string"}},
+            "required": ["template_id"],
+        },
+    },
+    {
+        "name": "run_template",
+        "description": "Run a built-in OPC/ILT solver directly on a calibrated paired (optical model + layout) template.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "template_id": {"type": "string"},
+                "solver": {
+                    "type": "string",
+                    "enum": list(BUILTIN_SOLVER_IDS),
+                    "default": "ilt_mosaic",
+                },
+                "max_iters": {"type": "integer"},
+            },
+            "required": ["template_id"],
+        },
+    },
+    {
         "name": "get_citations",
         "description": "Retrieve verified IEEE references and BibTeX bibliography for nanoOPC models and solvers.",
         "inputSchema": {
@@ -160,6 +191,12 @@ RESOURCES: list[dict[str, Any]] = [
         "mimeType": "application/json",
     },
     {
+        "uri": "nanoopc://templates",
+        "name": "Paired Lithography Model + Layout Templates",
+        "description": "Calibrated optical/resist models paired with CD-matched OASIS layouts.",
+        "mimeType": "application/json",
+    },
+    {
         "uri": "nanoopc://citations.bib",
         "name": "nanoOPC Academic Bibliography (BibTeX)",
         "description": "Complete verified BibTeX bibliography for all models and solvers.",
@@ -178,6 +215,20 @@ def _call_tool(name: str, args: dict[str, Any]) -> Any:
         return {"file": str(out), "inventory": nopc.inspect_layout(out)}
     if name == "list_solvers":
         return {"solvers": [s.to_dict() for s in nopc.list_solvers()]}
+    if name == "list_templates":
+        return {"templates": [t.to_dict() for t in nopc.list_templates()]}
+    if name == "inspect_template":
+        tpl = nopc.load_template(args["template_id"])
+        return {"template": tpl.to_dict(), "baseline": tpl.evaluate_baseline()}
+    if name == "run_template":
+        tpl = nopc.load_template(args["template_id"])
+        overrides = {"max_iters": int(args["max_iters"])} if args.get("max_iters") is not None else None
+        res = tpl.run_solver(solver=args.get("solver", "ilt_mosaic"), solver_overrides=overrides)
+        out = res.summary_dict()
+        out["template_id"] = tpl.id
+        out["k1"] = round(tpl.k1, 4)
+        out["mask_complexity"] = res.mask_complexity()
+        return out
     if name == "get_citations":
         keys = args.get("keys")
         if args.get("format") == "bibtex":
@@ -308,6 +359,9 @@ def handle_jsonrpc_message(msg: dict[str, Any]) -> dict[str, Any] | None:
                 text = json.dumps(
                     {p: nopc.optical_preset(p) for p in nopc.OPTICAL_PRESETS}, indent=2
                 )
+                mime = "application/json"
+            elif uri == "nanoopc://templates":
+                text = json.dumps([t.to_dict() for t in nopc.list_templates()], ensure_ascii=False, indent=2)
                 mime = "application/json"
             elif uri == "nanoopc://citations.bib":
                 text = nopc.export_bibtex()

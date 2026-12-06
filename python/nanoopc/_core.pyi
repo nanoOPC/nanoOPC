@@ -8,6 +8,8 @@ __version__: str
 Polygon = list[tuple[float, float]]
 FloatArray2D = NDArray[np.float64]
 
+class ForwardCache: ...
+
 class OpticalSimulator:
     def __init__(
         self,
@@ -33,8 +35,34 @@ class OpticalSimulator:
     def socs_summary_json(self, corner_idx: int = 0) -> str: ...
     def rasterize(self, polygons: list[Polygon], supersample: int = 2) -> FloatArray2D: ...
     def simulate(self, mask: FloatArray2D, corner_idx: int = 0) -> FloatArray2D: ...
+    def simulate_all_corners(self, mask: FloatArray2D) -> list[FloatArray2D]: ...
+    def litho_loss_and_grad(
+        self,
+        mask: FloatArray2D,
+        target: FloatArray2D,
+        resist_steepness: float = 35.0,
+        nominal_weight: float = 1.0,
+        pvb_weight: float = 0.0,
+        corner_weight: float = 0.0,
+        power: float = 2.0,
+        spatial_weight: FloatArray2D | None = None,
+    ) -> tuple[
+        float,
+        FloatArray2D,
+        FloatArray2D,
+        FloatArray2D,
+        FloatArray2D,
+        FloatArray2D | None,
+        FloatArray2D | None,
+    ]: ...
     def adjoint(
         self, mask: FloatArray2D, grad_aerial: FloatArray2D, corner_idx: int = 0
+    ) -> FloatArray2D: ...
+    def forward_cached(
+        self, mask: FloatArray2D, corner_idx: int = 0
+    ) -> tuple[FloatArray2D, ForwardCache]: ...
+    def adjoint_cached(
+        self, cache: ForwardCache, grad_aerial: FloatArray2D
     ) -> FloatArray2D: ...
     def extract_contours(
         self, field: FloatArray2D, threshold: float, simplify_tol_nm: float = 1.5
@@ -163,3 +191,22 @@ def run_solver_native(
     roi: tuple[float, float, float, float] | None = None,
     progress_cb: Callable[[str, int], Any] | None = None,
 ) -> NativeRunResult: ...
+def ops_signed_distance_field(binary_mask: FloatArray2D) -> FloatArray2D: ...
+def ops_reinitialize_sdf(
+    phi: FloatArray2D, steps: int = 4, dt: float = 0.35, clamp_px: float = 25.0
+) -> FloatArray2D: ...
+def ops_mean_curvature_flow(phi: FloatArray2D, clamp: float = 2.0) -> FloatArray2D: ...
+def ops_tv_loss_and_grad(mask: FloatArray2D, eps: float = 1e-4) -> tuple[float, FloatArray2D]: ...
+def ops_morph_extremum(
+    field: FloatArray2D, offsets_yx: list[tuple[int, int]], is_max: bool
+) -> tuple[FloatArray2D, NDArray[np.uint32]]: ...
+def ops_morph_extremum_vjp(
+    grad_out: FloatArray2D, arg_idx: NDArray[np.uint32]
+) -> FloatArray2D: ...
+def ops_box_filter(
+    field: FloatArray2D, kernel_size: int, edge_pad: bool
+) -> FloatArray2D: ...
+def ops_box_filter_vjp(
+    grad_out: FloatArray2D, kernel_size: int, edge_pad: bool
+) -> FloatArray2D: ...
+def ops_mask_complexity_json(mask: FloatArray2D, pixel_nm: float) -> str: ...

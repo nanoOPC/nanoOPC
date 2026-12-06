@@ -15,7 +15,7 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from nanoopc.layout import LayoutClip, load_layout
-from nanoopc.models import OpticalModel
+from nanoopc.models import LithoGradient, OpticalModel
 from nanoopc.solvers import (
     ProgressCallback,
     _Evaluation,
@@ -27,7 +27,7 @@ from nanoopc.solvers import (
     default_solver_config,
     reconstruct_polygons,
 )
-from nanoopc.types import FloatArray2D, Polygon, RunResult, SolverMetadata
+from nanoopc.types import FloatArray2D, PaperCitation, Polygon, RunResult, SolverMetadata
 
 LayoutInput = str | Path | LayoutClip | list[Polygon]
 Objective = Callable[[dict[str, Any]], float]
@@ -115,6 +115,142 @@ class EdgeIteration(_Iteration):
         """Mean signed EPE for each segment in nm."""
         return _read_only(self.segment_mean(self.mep_epe_nm))
 
+    @cached_property
+    def segment_midpoints_nm(self) -> NDArray[np.float64]:
+        """Fixed target segment midpoints ``(N_s, 2)`` in layout nm."""
+        if not self.segments:
+            return _read_only(np.zeros((0, 2), dtype=np.float64))
+        mids = np.array(
+            [
+                (0.5 * (seg.start_nm[0] + seg.end_nm[0]), 0.5 * (seg.start_nm[1] + seg.end_nm[1]))
+                for seg in self.segments
+            ],
+            dtype=np.float64,
+        )
+        return _read_only(mids)
+
+    @cached_property
+    def segment_normals(self) -> NDArray[np.float64]:
+        """Unit outward normal vectors ``(N_s, 2)`` for each target segment."""
+        if not self.segments:
+            return _read_only(np.zeros((0, 2), dtype=np.float64))
+        return _read_only(np.array([seg.normal for seg in self.segments], dtype=np.float64))
+
+    @cached_property
+    def segment_lengths_nm(self) -> NDArray[np.float64]:
+        """Target segment lengths ``(N_s,)`` in nm."""
+        return _read_only(np.array([seg.length_nm for seg in self.segments], dtype=np.float64))
+
+    @cached_property
+    def current_segment_midpoints_nm(self) -> NDArray[np.float64]:
+        """Shifted mask segment midpoints ``target_mid + bias_nm * normal`` in layout nm."""
+        return _read_only(self.segment_midpoints_nm + self.bias_nm[:, None] * self.segment_normals)
+
+    def sample_at_segments(
+        self,
+        field: ArrayLike,
+        *,
+        samples_per_segment: int = 1,
+        use_current_position: bool = True,
+    ) -> NDArray[np.float64]:
+        """Sample a 2D grid field along each segment (midpoint or multi-point average).
+
+        With ``samples_per_segment=1`` and ``use_current_position=True``, this
+        implements the midpoint mask-to-edge gradient projection in DiffOPC
+        Algorithm 4 and Eq. 10 ([chen2024diffopc]).
+        """
+        k = int(samples_per_segment)
+        if k < 1:
+            raise ValueError("samples_per_segment must be >= 1.")
+        if not self.segments:
+            return np.zeros((0,), dtype=np.float64)
+        if k == 1:
+            pts = self.current_segment_midpoints_nm if use_current_position else self.segment_midpoints_nm
+            return np.asarray(self.model.sample_field(field, pts), dtype=np.float64)
+        fracs = (np.arange(k, dtype=np.float64) + 0.5) / k
+        starts = np.array([seg.start_nm for seg in self.segments], dtype=np.float64)
+        ends = np.array([seg.end_nm for seg in self.segments], dtype=np.float64)
+        if use_current_position:
+            shift = self.bias_nm[:, None] * self.segment_normals
+            starts = starts + shift
+            ends = ends + shift
+        # Shape (N_s, k, 2) -> flatten, sample, average along k
+        pts = starts[:, None, :] * (1.0 - fracs[None, :, None]) + ends[:, None, :] * fracs[None, :, None]
+        vals = np.asarray(self.model.sample_field(field, pts.reshape(-1, 2)), dtype=np.float64)
+        return vals.reshape(len(self.segments), k).mean(axis=1)
+
+    def segment_gradient(
+        self,
+        *,
+        nominal_weight: float = 1.0,
+        pvb_weight: float = 0.0,
+        corner_weight: float = 0.0,
+        epe_weight: float = 0.0,
+        epe_band_px: int = 2,
+        epe_steepness: float = 35.0,
+        resist_steepness: float = 35.0,
+        samples_per_segment: int = 1,
+        target: ArrayLike | None = None,
+    ) -> NDArray[np.float64]:
+        """Compute outward-normal lithographic loss gradient for each edge segment.
+
+        Projects the exact multi-corner SOCS adjoint ``dL/dM`` (plus optional
+        differentiable normal-strip EPE loss from DiffOPC Eqs. 7-8 & 14-17) onto
+        each shifted mask segment ([chen2024diffopc]). Moving segments in the
+        negative gradient direction ``-lr * grad`` reduces the lithographic loss.
+        """
+        ref = self.target if target is None else np.asarray(target, dtype=np.float64)
+        w_epe = float(epe_weight)
+        if w_epe < 0.0 or not np.isfinite(w_epe):
+            raise ValueError("epe_weight must be finite and nonnegative.")
+
+        if w_epe == 0.0 or not self.meps:
+            grad_mask = self.model.litho_loss_and_grad(
+                self.mask,
+                ref,
+                resist_steepness=resist_steepness,
+                nominal_weight=nominal_weight,
+                pvb_weight=pvb_weight,
+                corner_weight=corner_weight,
+            ).grad_mask
+        else:
+            # Reuse the single nominal cached forward pass for both L2 and differentiable EPE adjoints.
+            i_nom, vjp_nom = self.model.forward_with_vjp(self.mask, corner_idx=0)
+            z_nom, dz_nom = self.model.resist_response(i_nom, steepness=resist_steepness)
+            diff = z_nom - ref
+            grad_i_nom = (float(nominal_weight) * diff * dz_nom) if nominal_weight > 0.0 else np.zeros_like(diff)
+
+            band = max(0, int(epe_band_px))
+            gamma = float(epe_steepness)
+            ny, nx = self.model.shape
+            px = self.model.pixel_nm
+            diff_sq = diff * diff
+            offsets = np.arange(-band, band + 1, dtype=np.float64) * px
+            mep_xy = np.array([(m["x_nm"], m["y_nm"]) for m in self.meps], dtype=np.float64)
+            mep_n = np.array([m["normal"] for m in self.meps], dtype=np.float64)
+            strip_xy = mep_xy[:, None, :] + offsets[None, :, None] * mep_n[:, None, :]
+            rc = self.model.world_to_grid(strip_xy.reshape(-1, 2)).reshape(len(self.meps), len(offsets), 2)
+            rows = np.clip(np.rint(rc[:, :, 0]).astype(np.intp), 0, ny - 1)
+            cols = np.clip(np.rint(rc[:, :, 1]).astype(np.intp), 0, nx - 1)
+            d_sum = np.sum(diff_sq[rows, cols], axis=1)
+            sig = 1.0 / (1.0 + np.exp(-np.clip(gamma * d_sum, -40.0, 40.0)))
+            dl_ddsum = w_epe * gamma * sig * (1.0 - sig)
+            contrib = dl_ddsum[:, None] * (2.0 * diff[rows, cols] * dz_nom[rows, cols])
+            np.add.at(grad_i_nom, (rows, cols), contrib)
+            grad_mask = vjp_nom(grad_i_nom)
+            if pvb_weight > 0.0 or corner_weight > 0.0:
+                grad_mask = grad_mask + self.model.litho_loss_and_grad(
+                    self.mask,
+                    ref,
+                    resist_steepness=resist_steepness,
+                    nominal_weight=0.0,
+                    pvb_weight=pvb_weight,
+                    corner_weight=corner_weight,
+                ).grad_mask
+        return self.sample_at_segments(
+            grad_mask, samples_per_segment=samples_per_segment, use_current_position=True
+        )
+
 
 @dataclass(frozen=True)
 class PixelIteration(_Iteration):
@@ -126,6 +262,11 @@ class PixelIteration(_Iteration):
     def intensity(self) -> FloatArray2D:
         """Nominal aerial intensity of the continuous mask."""
         return _read_only(self.model.simulate(self.mask))
+
+    @cached_property
+    def corner_intensities(self) -> tuple[FloatArray2D, ...]:
+        """Aerial intensities across all configured process corners."""
+        return tuple(_read_only(arr) for arr in self.model.simulate_corners(self.mask))
 
     @cached_property
     def _resist(self) -> tuple[FloatArray2D, FloatArray2D]:
@@ -145,6 +286,29 @@ class PixelIteration(_Iteration):
         """Mask gradient of half the summed squared nominal print error."""
         gradient = (self.resist_image - self.target) * self.resist_derivative
         return _read_only(self.model.adjoint(self.mask, gradient))
+
+    def litho_gradient(
+        self,
+        *,
+        target: ArrayLike | None = None,
+        nominal_weight: float = 1.0,
+        pvb_weight: float = 0.0,
+        corner_weight: float = 0.0,
+        power: float = 2.0,
+        spatial_weight: ArrayLike | None = None,
+        resist_steepness: float | None = None,
+    ) -> LithoGradient:
+        """Compute multi-corner litho loss and exact SOCS adjoint for ``state.mask``."""
+        return self.model.litho_loss_and_grad(
+            self.mask,
+            self.target if target is None else target,
+            resist_steepness=self._resist_steepness if resist_steepness is None else float(resist_steepness),
+            nominal_weight=nominal_weight,
+            pvb_weight=pvb_weight,
+            corner_weight=corner_weight,
+            power=power,
+            spatial_weight=spatial_weight,
+        )
 
 
 @dataclass
@@ -187,6 +351,8 @@ def run_opc(
     epe_tolerance_nm: float | None = None,
     stop_on_tolerance: bool = True,
     enforce_mrc: bool = True,
+    name: str | None = None,
+    citations: list[PaperCitation] | None = None,
 ) -> RunResult:
     """Run model-based OPC on fixed target edges and MEPs.
 
@@ -292,7 +458,10 @@ def run_opc(
         )
 
     feedback = _epe_feedback if update is None else update
-    return _run_callback(source, feedback, "mbopc_epe", solve, iterations, optical, options)
+    return _run_callback(
+        source, feedback, "mbopc_epe", solve, iterations, optical, options,
+        display_name=name, citations=citations,
+    )
 
 
 def _nonnegative_number(value: Any, name: str) -> float:
@@ -310,6 +479,11 @@ def _binary(mask: FloatArray2D) -> FloatArray2D:
     return (mask >= 0.5).astype(np.float64)
 
 
+InitialMaskInput = (
+    ArrayLike | RunResult | Callable[[OpticalModel, FloatArray2D], ArrayLike]
+)
+
+
 def run_ilt(
     source: LayoutInput,
     update: Callable[[PixelIteration], ArrayLike | None],
@@ -320,14 +494,36 @@ def run_ilt(
     objective: Objective | None = None,
     keep_best: bool = True,
     progress_cb: ProgressCallback | None = None,
+    initial_mask: InitialMaskInput | None = None,
+    name: str | None = None,
+    citations: list[PaperCitation] | None = None,
 ) -> RunResult:
     """Run pixel ILT. Return the next mask in [0, 1] or None to stop.
 
-    The starting mask is the rasterized target. By default, the run returns the
-    iterate with minimum nominal binary pattern error, including baseline.
+    The starting mask defaults to the rasterized target. Pass ``initial_mask``
+    (a 2D array in ``[0, 1]``, a prior-stage ``RunResult`` to resample cleanly in
+    physical nm coordinates, or a callable ``(model, target) -> mask``) to warm-start
+    multi-level or neural-prior ILT while keeping ``metrics_before`` measured on the
+    unoptimized target.
     """
     def solve(problem: _PythonProblem, baseline: _Evaluation) -> _PythonSolution:
-        initial = _Candidate(problem.target, problem.target_polygons)
+        if initial_mask is None:
+            initial = _Candidate(problem.target, problem.target_polygons)
+            starting_evaluation = baseline
+        else:
+            if isinstance(initial_mask, RunResult):
+                raw_init: ArrayLike = problem.model.resample_field(
+                    initial_mask.optimized_mask_continuous, initial_mask.grid, clip_range=(0.0, 1.0)
+                )
+            elif callable(initial_mask):
+                raw_init = initial_mask(problem.model, _read_only(problem.target))
+            else:
+                raw_init = initial_mask
+            init_arr = _update_array(raw_init, problem.model.shape, "initial_mask must match the simulation grid")
+            if np.any((init_arr < 0.0) | (init_arr > 1.0)):
+                raise ValueError("initial_mask values must lie in [0, 1].")
+            initial = _Candidate(init_arr)
+            starting_evaluation = problem.evaluate(_binary(init_arr))
 
         def advance(it: int, current: _Candidate, measured: _Evaluation) -> _Step | None:
             state = PixelIteration(
@@ -343,9 +539,15 @@ def run_ilt(
             return _Step(_Candidate(mask))
 
         score = objective if objective is not None else lambda metrics: metrics["l2_error_pixels"]
-        return _iterate(problem, baseline, initial, advance, score, keep_best, progress_cb)
+        solution = _iterate(problem, starting_evaluation, initial, advance, score, keep_best, progress_cb)
+        # Keep metrics_before anchored to the unoptimized target even when warm-started.
+        solution.initial_evaluation = baseline
+        return solution
 
-    return _run_callback(source, update, "ilt_pixel", solve, iterations, optical, solver_config)
+    return _run_callback(
+        source, update, "ilt_pixel", solve, iterations, optical, solver_config,
+        display_name=name, citations=citations,
+    )
 
 
 def _run_callback(
@@ -356,6 +558,9 @@ def _run_callback(
     iterations: int | None,
     optical: str | dict[str, Any] | None,
     solver_config: dict[str, Any] | None,
+    *,
+    display_name: str | None = None,
+    citations: list[PaperCitation] | None = None,
 ) -> RunResult:
     if not callable(update):
         raise TypeError("Pass an update function that accepts one iteration state.")
@@ -376,12 +581,12 @@ def _run_callback(
         cfg["grid_snap_nm"] = clip.dbu_nm
     kind = "OPC" if edge else "ILT"
     cfg["solver"] = "python_opc" if edge else "python_ilt"
-    name = getattr(update, "__name__", type(update).__name__)
+    label = display_name or getattr(update, "__name__", type(update).__name__)
     metadata = SolverMetadata(
-        id=cfg["solver"], display_name=name,
+        id=cfg["solver"], display_name=label,
         category="edge_mbopc" if edge else "pixel_ilt",
         summary_en=f"Python {kind} update callback.", summary_zh=f"Python {kind} 更新函数。",
-        formulation=name, citations=[], is_builtin=False,
+        formulation=label, citations=list(citations or []), is_builtin=False,
     )
     return _run_python_solver(inputs, _resolve_optics(optical), cfg, lambda: metadata, solve)
 

@@ -15,6 +15,7 @@ pub mod error;
 pub mod geometry;
 pub mod layout_io;
 pub mod metrology;
+pub mod ops;
 pub mod optics;
 pub mod raster;
 pub mod solvers;

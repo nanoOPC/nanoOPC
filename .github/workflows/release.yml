@@ -381,7 +381,13 @@ jobs:
           body: |
             ## nanoOPC ${{ github.ref_name }}
 
-            Cross-platform click-to-launch release of **nanoOPC** — 100% pure-Rust computational lithography (OPC & ILT) workbench, Python SDK (`cp311-abi3` wheels), Agent CLI, and MCP server.
+            Cross-platform click-to-launch release of **nanoOPC** — pure-Rust computational lithography (OPC, ILT & SRAF) workbench, exact band-limited sub-grid Hopkins/SOCS engine, Python SDK (`cp311-abi3` wheels) with 8 paired calibrated model+layout templates and 8 reproduced peer-reviewed papers (`papers/`), Agent CLI, and MCP server.
+
+            ### Highlights
+            - **Exact Band-Limited Sub-Grid SOCS FFT + Rust `ops`**: Zero-aliasing `< 1e-11` acceleration (**645×** faster 2D EDT/SDF, **11.4×** faster 3-corner fused adjoint on `200×216`, **~83×–120×** faster on `800×810` @ 1 nm).
+            - **8 Calibrated Paired `(Optical Model + Layout)` Templates**: `nanoopc.templates`, `nanoopc template list/inspect/export/run`, and MCP `list_templates`/`run_template`.
+            - **8 Reproduced Peer-Reviewed Papers (`papers/`)**: DiffOPC (ICCAD'24), CurvyILT (ISPD'25), A2-ILT (DAC'22), Multi-Level ILT/OpenILT (DAC'23), GPU-LevelSet (TCAD'23), CTM-SRAF (TCAD'23), 2nd-Order ILT (DATE'26), and Neural-ILT/GAN-OPC (TCAD'20/'22) with CrossRef-verified `papers/REFERENCES.bib`.
+            - **Complete Bilingual API Reference & GEO Assets**: `docs/en/api_reference.md`, `docs/zh-CN/api_reference.md`, `llms.txt`, `docs/llms-full.txt`, `CITATION.cff`, and `CHANGELOG.md`.
 
             ### Click-to-Launch Desktop Downloads (Zero Dependencies)
             - **macOS Apple Silicon**: `nanoOPC-*-macos-arm64.dmg` — open `.dmg` & drag `nanoOPC.app` to Applications.
@@ -392,7 +398,7 @@ jobs:
 
             ### Python SDK, CLI & MCP Wheels (`cp311-abi3`)
             - Pre-built wheels for Python 3.11+ on Linux, macOS (`arm64` / `x86_64`), and Windows, plus source distribution (`.tar.gz`).
-            - Verified **0 GPL / 0 LGPL-only / 0 commercial EDA IP** across all 460+ transitive crates (`THIRD_PARTY_NOTICES.md` bundled inside every archive).
+            - Verified **0 GPL / 0 LGPL-only / 0 commercial EDA IP** across all transitive crates (`THIRD_PARTY_NOTICES.md` bundled inside every archive).
             - Full integrity checksums in `SHA256SUMS.txt`.
 
             ### Tiled OPC demonstration

@@ -30,11 +30,23 @@
 **nanoOPC** 抛弃历史包袱，从第一性原理重新设计：
 
 - **原生 OASIS / GDSII 整数精度**：底层直接集成 Rust [`layouttk`](https://github.com/nanoOPC/layouttk)，在整数 DBU 网格上完成版图读写、层级解析、ROI 裁剪、布尔/偏置 MRC 检查与多图层对比 OASIS 导出。
-- **高性能 Rust 数值引擎**：基于 `rustfft` + `rayon` 的多线程二维 FFT，采用**精确对偶空间 TCC 特征分解**构建 Hopkins/SOCS 核（满秩与 Abbe 误差 `< 1e-9`），并提供**精确解析伴随梯度（Adjoint / VJP）**（有限差分校验 `< 1e-7`），CPU 上单次完整优化仅需 **10–120 ms**。
-- **6 个开箱即用的学术论文求解器**：基于公开文献及项目改编，内置 IEEE 引用、DOI 链接与 BibTeX。
+- **精确带限子网格 Rust 光学引擎**：基于 `rustfft` + `rayon` 的多线程二维 FFT，采用**精确对偶空间 TCC 特征分解**（满秩与 Abbe 误差 `< 1e-9`）、**零混叠带限子网格 SOCS FFT**（与全网格正反向及伴随误差 `< 1e-11`）、**同离焦工艺角零 FFT 复用**及 **Rust 原生 `ops`**（二维 EDT/SDF 提速 **645×–830×**，`800×810` 24 核 3 工艺角仿真仅 **2.14 ms**）。
+- **光刻模型与版图成对标定模板（`nanoopc.templates`）**：内置 **8 套**经过物理 $k_1$ 标定的成对 `(光学/光刻胶/工艺角模型 + 匹配版图 + 网格/EPE/MRC 参数)` 模板，覆盖 32 nm 193i M1 / Quasar 通孔、45 nm 经典图形、65 nm 干式偶极与 SKY130 130 nm KrF 248 nm 标准单元。
+- **独立学术论文复现目录（`papers/`）+ 6 个内置 Rust 求解器**：洁净室复现 **DiffOPC (ICCAD'24)**、**CurvyILT (ISPD'25)**、**A2-ILT (DAC'22)**、**Multi-Level ILT / OpenILT (DAC'23)**、**GPU-LevelSet (TCAD'23)**、**CTM-SRAF (TCAD'23)**、**2nd-Order ILT (DATE'26)** 与 **Neural-ILT / GAN-OPC (TCAD'20/'22)**，全部附 CrossRef 核验 DOI、代码行内公式引用与 [`papers/REFERENCES.bib`](papers/REFERENCES.bib)。
 - **纯 Rust 跨平台原生桌面 GUI**：基于 `eframe`/`egui` + `rfd` 构建的单文件原生二进制（约 7 MB，零 Qt / LGPL 依赖），原生支持 **macOS、Linux、Windows**，交互式检视原始 OASIS、Segmentation Points、MEPs、EPE 矢量、空间像、PVBand 工艺窗口与论文引用卡片。
-- **Python 算法开发生态**：通过 PyO3 + Maturin 暴露零拷贝 NumPy 接口，无缝衔接 `layouttk` 的 `Layout` / `Region` / `PolygonBatch`，提供 `run_opc` 和 `run_ilt` 回调接口，用户只需编写更新公式，并可选桥接 PyTorch 自动微分。
-- **AI-Agent 原生友好**：参考 [CLI-Anything](https://github.com/HKUDS/CLI-Anything) 提供 JSON 优先 CLI（`describe --json` 自发现、带 `undo` 的有状态 `repl --json` 与 `batch` JSONL 流），内置标准 **MCP** JSON-RPC 2.0 stdio 服务（`nanoopc-mcp`）与即插即用 **Agent Skill**（[skills/nanoopc/SKILL.md](skills/nanoopc/SKILL.md)）。
+- **Python 算法开发生态**：PyO3 + Maturin 零拷贝 NumPy 扩展，提供 `nanoopc.ops` 可微形态学/水平集/SRAF/优化器算子、`run_opc`/`run_ilt` 回调接口及可选 PyTorch 批处理自动微分桥接。完整接口见 [Python API 参考手册](docs/zh-CN/api_reference.md)。
+- **AI-Agent 与 GEO 原生友好**：JSON 优先 CLI（`describe --json`、`repl --json`、`batch` JSONL）、标准 **MCP** JSON-RPC 2.0 服务（`nanoopc-mcp`）、即插即用 **Agent Skill**（[skills/nanoopc/SKILL.md](skills/nanoopc/SKILL.md)）及机器可读 [`llms.txt`](llms.txt) / [`CITATION.cff`](CITATION.cff)。
+
+### 平台能力对比
+
+| 能力维度 | **nanoOPC (MIT)** | OpenILT / 学术脚本 | 商业 OPC 套件 |
+| :--- | :---: | :---: | :---: |
+| 原生 OASIS / GDSII 整数 DBU 读写与层级 | ✅ Rust `layouttk` | ⚠️ 栅格 / 有限 GDS | ✅ 闭源 |
+| 精确 Hopkins/SOCS + 解析伴随（VJP） | ✅ Rust CPU 毫秒级 | ✅ PyTorch GPU | ✅ 闭源专用 |
+| 边缘 MBOPC + 像素/水平集 ILT + SRAF | ✅ 统一 SDK | ⚠️ 偏重 ILT | ✅ 分模块授权 |
+| 光刻模型与版图成对标定模板 | ✅ 内置 8 套配方 | ⚠️ 需自行拼装 | 🔒 晶圆厂 PDK |
+| 分段点 / MEP / EPE 交互可视化 GUI | ✅ 纯 Rust 桌面 + Web | ❌ 无 | ✅ 商业 GUI |
+| AI-Agent CLI、MCP 服务与 `llms.txt` | ✅ 原生内置 | ❌ 无 | ❌ 无 |
 
 ---
 
@@ -42,6 +54,8 @@
 
 - [系统架构](#系统架构)
 - [内置学术论文求解器](#内置学术论文求解器)
+- [学术论文复现目录（`papers/`）](#学术论文复现目录papers)
+- [光刻模型与版图成对标定模板](#光刻模型与版图成对标定模板)
 - [安装方式](#安装方式)
 - [快速开始](#快速开始)
   - [1. 纯 Rust 跨平台原生 GUI](#1-纯-rust-跨平台原生-gui)
@@ -51,6 +65,7 @@
 - [实测性能基准](#实测性能基准)
 - [对比 OASIS 图层约定](#对比-oasis-图层约定)
 - [文档导航](#文档导航)
+- [常见问题（FAQ）](#常见问题faq)
 - [验证门禁与自动化发布](#验证门禁与自动化发布)
 - [算法与软件参考文献](#算法与软件参考文献)
 
@@ -100,6 +115,46 @@
 | `ilt_levelset` | 水平集曲线 ILT | 有符号距离函数 $\phi(x,y)$ 速度场演化 + 平均曲率正则化 + Godunov PDE 重新初始化 | Y. Shen, N. Wong & E. Y. Lam, *Optics Express*, 2009 — [DOI: 10.1364/OE.17.023690](https://doi.org/10.1364/OE.17.023690); Y. Shen 等, *Optics Express*, 2011 — [DOI: 10.1364/OE.19.005511](https://doi.org/10.1364/OE.19.005511) |
 
 **光学与光刻胶模型**：Hopkins/SOCS（[Hopkins 1953](https://doi.org/10.1098/rspa.1953.0071)；[Pati & Kailath 1994](https://doi.org/10.1364/JOSAA.11.002438)）、二维离散光源 Abbe 参考模型、Gaussian PSF；恒定阈值（CTR）、可微 Sigmoid 与可变阈值光刻胶 VTR（[Cobb 等 1997](https://doi.org/10.1117/12.275977)）。
+
+---
+
+## 学术论文复现目录（`papers/`）
+
+独立目录 [`papers/`](papers/README.zh-CN.md) 仅使用 `nanoopc` 公共 Python SDK 洁净室复现了 **8 篇** 同行评审 OPC/ILT 论文，提供 CrossRef 核验的 [`papers/REFERENCES.bib`](papers/REFERENCES.bib) 与逐公式行内引用注释：
+
+- **DiffOPC**（Chen, Yang, Ren, Yu, Pan, *ICCAD 2024*, DOI `10.1145/3676536.3676764`）— [`papers/reproduce_diffopc.py`](papers/reproduce_diffopc.py)
+- **CurvyILT**（Yang & Ren, *ISPD 2025*, DOI `10.1145/3698364.3705343`）— [`papers/reproduce_curvyilt.py`](papers/reproduce_curvyilt.py)
+- **A2-ILT**（Wang, Jiang, Wong, Young, *DAC 2022*, DOI `10.1145/3489517.3530579`）— [`papers/reproduce_a2ilt.py`](papers/reproduce_a2ilt.py)
+- **Multi-Level ILT & OpenILT**（Sun 等, *DAC 2023*, DOI `10.1109/DAC56929.2023.10247704`；Zheng 等, *ASICON 2023*, DOI `10.1109/ASICON58565.2023.10396314`）— [`papers/reproduce_multilevel_ilt.py`](papers/reproduce_multilevel_ilt.py)
+- **GPU-Enabled Level-Set ILT**（Yu 等, *DATE 2021* / *IEEE TCAD 2023*, DOI `10.1109/TCAD.2022.3175939`）— [`papers/reproduce_gpu_levelset.py`](papers/reproduce_gpu_levelset.py)
+- **CTM-SRAF**（Yu 等, *IEEE TCAD 2023*, DOI `10.1109/TCAD.2023.3239559`）— [`papers/reproduce_ctm_sraf.py`](papers/reproduce_ctm_sraf.py)
+- **Scalable 2nd-Order ILT**（Zheng, Yu, Yu, Wong, *DATE 2026*, DOI `10.23919/DATE69613.2026.11539366`）— [`papers/reproduce_second_order_ilt.py`](papers/reproduce_second_order_ilt.py)
+- **Neural-ILT / GAN-OPC 协同优化**（Jiang 等, *IEEE TCAD 2022*, DOI `10.1109/TCAD.2021.3109556`；Yang 等, *IEEE TCAD 2020*, DOI `10.1109/TCAD.2019.2939329`）— [`papers/reproduce_neural_ilt_coopt.py`](papers/reproduce_neural_ilt_coopt.py)
+
+```bash
+python papers/benchmark_papers.py --templates iccad13_m1_193i via_array_193i_quasar
+```
+
+---
+
+## 光刻模型与版图成对标定模板
+
+通过 `nanoopc.templates` 直接加载经过物理 $k_1$ 标定的成对 `(光刻模型 + 版图)` 配方，避免模型波长/NA 与版图特征尺寸错配：
+
+```python
+import nanoopc as nopc
+
+tpl = nopc.load_template("iccad13_m1_193i")  # 32 nm M1，193i NA=1.35 环形照明，k1=0.39，4 nm 像素
+res = tpl.run_solver("ilt_mosaic")
+print(tpl.k1, res.metrics_after["l2_error_pixels"], res.metrics_after["pvband_nm2"])
+```
+
+```bash
+nanoopc template list --json
+nanoopc template run iccad13_m1_193i --solver ilt_levelset --output-dir out --json
+```
+
+全部 8 套内置模板详情见 [Python API 参考手册](docs/zh-CN/api_reference.md#2-光刻模型与版图成对标定模板)。
 
 ---
 
@@ -265,27 +320,44 @@ nanoopc web out/epe_demo/contact_review.oas
 
 ## 实测性能基准
 
-运行 `.venv/bin/python examples/scripts/benchmark_solvers.py` 即可在本地复现（Apple Silicon, Rust Release 模式）：
+运行 `.venv/bin/python examples/scripts/benchmark_solvers.py` 与 `.venv/bin/python papers/benchmark_papers.py --templates iccad13_m1_193i via_array_193i_quasar` 可在本地复现（Apple Silicon CPU，Rust Release 模式）。
+
+### 核心引擎加速实测（精确带限子网格 SOCS + Rust 原生 `ops`，精度误差 `< 1e-11`）
+
+| 算子 / 流程（`iccad13_m1_193i`，24 SOCS 核，3 工艺角） | 优化前 | 优化后 | 加速比 |
+| :--- | ---: | ---: | ---: |
+| `ops.signed_distance_field`（`200×216`，精确 2D EDT） | 235.59 ms | **0.36 ms** | **645×** |
+| `OpticalModel.litho_loss_and_grad`（`200×216`，3 工艺角融合伴随） | 16.01 ms | **1.41 ms** | **11.4×** |
+| `OpticalModel.forward_with_vjp`（`200×216`，单工艺角） | 3.17 ms | **0.36 ms** | **8.7×** |
+| `Rust ilt_mosaic`（`200×216`，25 轮，3 工艺角） | 611.00 ms | **72.46 ms** | **8.4×** |
+| `OpticalModel.evaluate_mask`（`200×216`，3 工艺角 + MEP） | 8.20 ms | **1.19 ms** | **6.9×** |
+| `ops.curvilinear_morph_filter`（`200×216`，r=1 + 精确 VJP） | 2.13 ms | **0.47 ms** | **4.5×** |
+| `OpticalModel.simulate_corners`（`800×810` @ 1 nm，24 核 3 工艺角） | ~260 ms\* | **2.14 ms** | **~120×** |
+| `OpticalModel.litho_loss_and_grad`（`800×810` @ 1 nm，3 工艺角融合） | ~580 ms\* | **7.01 ms** | **~83×** |
+
+*\*对照同一 `800×810` 网格上的未裁剪全网格 24 核 3 工艺角二维复数 FFT；带限子网格在正反向与伴随上均满足 `< 1e-11` 精确等价（由 `bandlimited_subgrid_matches_full_grid_forward_and_adjoint` 持续回归验证）。*
 
 ### L-Corner（`l_corner.oas`，ArF 193 nm 浸没式 NA 1.35，6 nm 像素，32 个 MEP）
 
 | 求解器 | 优化前 L2 (px) | 优化后 L2 (px) | 优化后 PVBand (nm²) | 优化前平均 \|EPE\| (nm) | 优化后平均 \|EPE\| (nm) | EPE 违例 | 耗时 (ms) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `rule_opc` | 205 | 119 | 5,580 | 9.18 | 5.86 | 18/32 | **9.7** |
-| `mbopc_epe` | 205 | 120 | 6,732 | 9.18 | **1.35** | **0/32** | 21.6 |
-| `mbopc_intensity` | 205 | 132 | 6,516 | 9.18 | **1.34** | **0/32** | 21.9 |
-| `ilt_pixel` | 205 | 24 | 5,148 | 9.18 | 3.32 | 10/32 | 65.1 |
-| `ilt_mosaic` | 205 | **23** | **4,248** | 9.18 | 3.74 | 8/32 | 102.9 |
-| `ilt_levelset` | 205 | 40 | 4,356 | 9.18 | 3.11 | 10/32 | 107.2 |
+| `rule_opc` | 205 | 119 | 5,580 | 9.18 | 5.86 | 18/32 | **20.0** |
+| `mbopc_epe` | 205 | 120 | 6,732 | 9.18 | **1.35** | **0/32** | **20.7** |
+| `mbopc_intensity` | 205 | 132 | 6,516 | 9.18 | **1.34** | **0/32** | **16.9** |
+| `ilt_pixel` | 205 | 24 | 5,148 | 9.18 | 3.32 | 10/32 | **28.6** |
+| `ilt_mosaic` | 205 | **23** | **4,248** | 9.18 | 3.74 | 8/32 | **29.1** |
+| `ilt_levelset` | 205 | 40 | 4,356 | 9.18 | 3.11 | 10/32 | **39.4** |
 
 ### SKY130 标准单元反相器（`sky130_fd_sc_hd__inv_1.oas`，层 `67/20`，KrF 248 nm，311 个 MEP）
 
 | 求解器 | 优化前 L2 (px) | 优化后 L2 (px) | 优化后 PVBand (nm²) | 优化前平均 \|EPE\| (nm) | 优化后平均 \|EPE\| (nm) | 耗时 (ms) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `mbopc_epe` | 715 | 477 | 123,392 | 23.05 | 8.63 | 58.7 |
-| `mbopc_intensity` | 715 | 477 | 121,600 | 23.05 | **8.59** | **58.3** |
-| `ilt_mosaic` | 715 | 408 | 79,872 | 23.05 | 17.70 | 116.8 |
-| `ilt_levelset` | 715 | **217** | **67,328** | 23.05 | 12.87 | 119.1 |
+| `mbopc_epe` | 715 | 477 | 123,392 | 23.05 | 8.63 | **36.5** |
+| `mbopc_intensity` | 715 | 477 | 121,600 | 23.05 | **8.59** | **55.7** |
+| `ilt_mosaic` | 715 | 408 | 79,872 | 23.05 | 17.70 | **92.8** |
+| `ilt_levelset` | 715 | **217** | **67,328** | 23.05 | 12.87 | **93.9** |
+
+8 篇复现论文与内置求解器在 `iccad13_m1_193i` 和 `via_array_193i_quasar` 上的完整 11 方法对照表见 [`papers/README.zh-CN.md`](papers/README.zh-CN.md)。
 
 ---
 
@@ -364,14 +436,33 @@ nanoopc solve run examples/layouts/canonical/l_corner.oas \
 
 | 主题 | 简体中文 | English |
 | --- | --- | --- |
+| Python SDK、CLI 与 MCP 完整 API 手册 | [api_reference.md](docs/zh-CN/api_reference.md) | [api_reference.md](docs/en/api_reference.md) |
+| 学术论文复现目录（8 篇论文 + BibTeX） | [papers/README.zh-CN.md](papers/README.zh-CN.md) · [REFERENCES.bib](papers/REFERENCES.bib) | [papers/README.md](papers/README.md) |
 | 总体架构设计与分阶段路线图 | [design_and_roadmap.md](docs/zh-CN/design_and_roadmap.md) | [design_and_roadmap.md](docs/en/design_and_roadmap.md) |
 | 光刻物理、Hopkins/SOCS 与解析伴随推导 | [architecture.md](docs/zh-CN/architecture.md) | [architecture.md](docs/en/architecture.md) |
 | Python SDK、自定义求解器、GUI 与 AI Agent 指南 | [developer_guide.md](docs/zh-CN/developer_guide.md) | [developer_guide.md](docs/en/developer_guide.md) |
 | 示例版图与性能基准套件 | [examples/README.zh-CN.md](examples/README.zh-CN.md) | [examples/README.md](examples/README.md) |
 | 分块 OPC 与接缝报告 | [docs/TILING.md](docs/TILING.md) | [docs/TILING.md](docs/TILING.md) |
 | 算法、软件来源与 BibTeX | [docs/REFERENCES.md](docs/REFERENCES.md) · [references.bib](docs/references.bib) | — |
+| LLM / AI 搜索索引、变更日志与学术引用元数据 | [llms.txt](llms.txt) · [docs/llms-full.txt](docs/llms-full.txt) · [CITATION.cff](CITATION.cff) · [CHANGELOG.md](CHANGELOG.md) | — |
 | AI Agent Skill | [skills/nanoopc/SKILL.md](skills/nanoopc/SKILL.md) | — |
 | 开源协议、第三方声明与 IP 审计报告 | [LICENSE](LICENSE) · [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) · [IP_AND_LICENSE_AUDIT.md](docs/IP_AND_LICENSE_AUDIT.md) | — |
+
+---
+
+## 常见问题（FAQ）
+
+**nanoOPC 是什么？**
+nanoOPC 是一个基于 MIT 协议的开源计算光刻（OPC / ILT / SRAF）与 OASIS/GDSII 版图量测平台，由高性能 Rust 核心、Python 研究 SDK、跨平台原生 GUI 及 AI-Agent CLI/MCP 组成。
+
+**复现论文必须使用 GPU 或 PyTorch 吗？**
+不需要。6 个内置求解器与 [`papers/`](papers/README.zh-CN.md) 中的全部 8 篇论文均可直接运行在普通 CPU 上（耗时 6–150 ms）；如需接入 U-Net/GAN 等深度学习模型，可通过可选的 `make_torch_litho_layer` 无缝接入 PyTorch 自动微分。
+
+**带限子网格 SOCS 加速是否会损失数值精度？**
+不会。在满足零混叠条件 $N_s \ge 4K + 1$ 时它是精确傅里叶恒等式：测试套件持续校验其与全网格 SOCS 正反向及伴随误差 `< 1e-11`，满秩 SOCS 与 Abbe 参考仿真误差 `< 1e-9`。
+
+**如何规范引用 nanoOPC 及复现论文？**
+引用平台请见根目录 [`CITATION.cff`](CITATION.cff)；引用全部复现论文可使用 [`papers/REFERENCES.bib`](papers/REFERENCES.bib) 或运行 `nanoopc citations bibtex`。
 
 ---
 
@@ -387,9 +478,9 @@ nanoopc solve run examples/layouts/canonical/l_corner.oas \
 
 ```bash
 cargo fmt --all -- --check
-cargo clippy -p nanoopc-core -p nanoopc-gui --all-targets -- -D warnings
+cargo clippy -p nanoopc-core -p nanoopc-gui -p nanoopc-py --all-targets -- -D warnings
 cargo test -p nanoopc-core -p nanoopc-gui --release
-.venv/bin/ruff check python tests examples
+.venv/bin/ruff check python tests examples papers
 .venv/bin/pytest -v
 ```
 

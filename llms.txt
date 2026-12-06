@@ -1,0 +1,35 @@
+# nanoOPC
+
+> Open-source computational lithography platform (Optical Proximity Correction, Inverse Lithography Technology, SRAF generation, and OASIS/GDSII metrology) powered by an exact Rust Hopkins/SOCS band-limited sub-grid FFT engine, Python research SDK, cross-platform native GUI, CLI, and MCP server. MIT License.
+
+## Core Documentation
+
+- [README (English)](README.md): Overview, architecture, solver comparison, measured CPU speedups, installation, and FAQ.
+- [README (简体中文)](README.zh-CN.md): Chinese platform overview, benchmarks, and quick start.
+- [Python SDK, CLI & MCP API Reference (English)](docs/en/api_reference.md): Complete reference for `OpticalModel`, `LithoGradient`, `nanoopc.ops`, `nanoopc.templates`, `run_opc`, `run_ilt`, `run_tiled_solver`, CLI, and MCP.
+- [Python SDK、CLI 与 MCP API 参考手册 (简体中文)](docs/zh-CN/api_reference.md): Complete Chinese API manual.
+- [Developer Guide (English)](docs/en/developer_guide.md): Custom OPC/ILT solver authoring, PyTorch autograd bridge, and AI-agent workflows.
+- [Lithography Physics & Adjoint Architecture](docs/en/architecture.md): Hopkins TCC, SOCS eigen-decomposition, analytical VJP derivation, and resist models.
+- [Full-Layout Tiled OPC](docs/TILING.md): Core+halo parallel tiling, cross-seam repair, and verification.
+- [Full LLM Reference (`llms-full.txt`)](docs/llms-full.txt): Self-contained technical facts, code recipes, benchmarks, and verified bibliography.
+
+## Reproduced Peer-Reviewed Papers (`papers/`)
+
+- [Papers Index & Benchmarks](papers/README.md): 8 peer-reviewed OPC/ILT papers reproduced with the public Python SDK and CrossRef-verified DOIs.
+- [Papers BibTeX Database](papers/REFERENCES.bib): Complete BibTeX for DiffOPC (ICCAD'24), CurvyILT (ISPD'25), A2-ILT (DAC'22), Multi-Level ILT (DAC'23), OpenILT (ASICON'23), GPU-LevelSet (TCAD'23), CTM-SRAF (TCAD'23), 2nd-Order ILT (DATE'26), Neural-ILT (TCAD'22), and GAN-OPC (TCAD'20).
+- [Full Reference Ledger](docs/REFERENCES.md): Module-by-module algorithm traceability across Rust and Python.
+
+## Paired Optical Model + Layout Templates
+
+- `iccad13_m1_193i`: 32 nm M1 clip paired with 193i NA=1.35 Annular (k1=0.39, 4 nm pixel).
+- `via_array_193i_quasar`: 32 nm contact/via array paired with 193i NA=1.35 Quasar (k1=0.49, 5 nm pixel).
+- `canonical_l_corner_193i`, `canonical_m1_193i`, `canonical_sram_193i`: 45 nm 193i canonical clips.
+- `iso_dense_193dry_dipole`: 65 nm iso-dense pitch with 193 nm dry X-dipole illumination (k1=0.32).
+- `sky130_inv1_li1_krf248`, `sky130_inv1_poly_krf248`: Apache-2.0 SKY130 standard cell layers paired with 248 nm KrF models.
+
+## AI Agent & Academic Integration
+
+- [Agent Skill](skills/nanoopc/SKILL.md): Drop-in skill specification for coding agents.
+- [Citation Metadata](CITATION.cff): Standard CFF 1.2.0 software citation record.
+- CLI self-discovery: `nanoopc describe --json`, `nanoopc template list --json`, `nanoopc citations bibtex`.
+- MCP server: `nanoopc-mcp` (JSON-RPC 2.0 over stdio; 10 tools + 4 resources).

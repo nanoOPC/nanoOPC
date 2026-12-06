@@ -11,7 +11,8 @@ use nanoopc_core::layout_io::{
     write_polygons_layout,
 };
 use nanoopc_core::metrology::{ModelEvaluationPoint, evaluate_mask_full, prepare_segmented_target};
-use nanoopc_core::optics::{OpticalParams, OpticalSimulator};
+use nanoopc_core::ops as core_ops;
+use nanoopc_core::optics::{ForwardCache, OpticalParams, OpticalSimulator};
 use nanoopc_core::raster::{GridSpec, extract_contours, rasterize_polygons};
 use nanoopc_core::solvers::{
     RunResult, SolverConfig, all_solver_metadata, run_solver_with_progress,
@@ -23,7 +24,17 @@ use pyo3::prelude::*;
 
 type PolyList = Vec<Vec<(f64, f64)>>;
 type PyRasterPair<'py> = (Bound<'py, PyArray2<f64>>, Bound<'py, PyArray2<f64>>);
+type PyMorphExtremum<'py> = (Bound<'py, PyArray2<f64>>, Bound<'py, PyArray2<u32>>);
 type TiledLayoutSource<'a> = (&'a str, Option<&'a str>, (u32, u32));
+type LithoLossGradPy<'py> = (
+    f64,
+    Bound<'py, PyArray2<f64>>,
+    Bound<'py, PyArray2<f64>>,
+    Bound<'py, PyArray2<f64>>,
+    Bound<'py, PyArray2<f64>>,
+    Option<Bound<'py, PyArray2<f64>>>,
+    Option<Bound<'py, PyArray2<f64>>>,
+);
 
 fn map_err(err: nanoopc_core::error::NanoOpcError) -> PyErr {
     PyValueError::new_err(err.to_string())
@@ -48,6 +59,17 @@ fn vec_to_pyarray2<'py>(
     Ok(arr.into_pyarray(py))
 }
 
+fn owned_vec_to_pyarray2<'py>(
+    py: Python<'py>,
+    data: Vec<f64>,
+    ny: usize,
+    nx: usize,
+) -> PyResult<Bound<'py, PyArray2<f64>>> {
+    let arr = numpy::ndarray::Array2::from_shape_vec((ny, nx), data)
+        .map_err(|e| PyValueError::new_err(e.to_string()))?;
+    Ok(arr.into_pyarray(py))
+}
+
 fn pyarray2_to_vec(
     arr: PyReadonlyArray2<'_, f64>,
     expected_ny: usize,
@@ -60,8 +82,32 @@ fn pyarray2_to_vec(
             shape[0], shape[1]
         )));
     }
+    if let Ok(slice) = arr.as_slice() {
+        return Ok(slice.to_vec());
+    }
     let view = arr.as_array();
     Ok(view.iter().copied().collect())
+}
+
+fn pyarray2_any_to_vec(arr: PyReadonlyArray2<'_, f64>) -> (Vec<f64>, usize, usize) {
+    let shape = arr.shape();
+    let (ny, nx) = (shape[0], shape[1]);
+    let data = if let Ok(slice) = arr.as_slice() {
+        slice.to_vec()
+    } else {
+        arr.as_array().iter().copied().collect()
+    };
+    (data, ny, nx)
+}
+
+/// Opaque cached coherent optical fields for zero-recomputation exact SOCS adjoints.
+#[pyclass(name = "ForwardCache")]
+struct PyForwardCache {
+    inner: ForwardCache,
+    corner_idx: usize,
+    ny: usize,
+    nx: usize,
+    num_kernels: usize,
 }
 
 /// Compiled high-performance Rust optical simulator (Hopkins/SOCS, Abbe, Gaussian)
@@ -195,7 +241,84 @@ impl PyOpticalSimulator {
         let grid = self.inner.grid;
         let mask_vec = pyarray2_to_vec(mask, grid.ny, grid.nx)?;
         let aerial = py.detach(|| self.inner.simulate_corner(&mask_vec, corner_idx));
-        vec_to_pyarray2(py, &aerial, grid.ny, grid.nx)
+        owned_vec_to_pyarray2(py, aerial, grid.ny, grid.nx)
+    }
+
+    fn simulate_all_corners<'py>(
+        &self,
+        py: Python<'py>,
+        mask: PyReadonlyArray2<'py, f64>,
+    ) -> PyResult<Vec<Bound<'py, PyArray2<f64>>>> {
+        let grid = self.inner.grid;
+        let mask_vec = pyarray2_to_vec(mask, grid.ny, grid.nx)?;
+        let aerials = py.detach(|| self.inner.simulate_all_corners(&mask_vec));
+        aerials
+            .into_iter()
+            .map(|a| owned_vec_to_pyarray2(py, a, grid.ny, grid.nx))
+            .collect()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature = (mask, target, resist_steepness=35.0, nominal_weight=1.0, pvb_weight=0.0, corner_weight=0.0, power=2.0, spatial_weight=None))]
+    fn litho_loss_and_grad<'py>(
+        &self,
+        py: Python<'py>,
+        mask: PyReadonlyArray2<'py, f64>,
+        target: PyReadonlyArray2<'py, f64>,
+        resist_steepness: f64,
+        nominal_weight: f64,
+        pvb_weight: f64,
+        corner_weight: f64,
+        power: f64,
+        spatial_weight: Option<PyReadonlyArray2<'py, f64>>,
+    ) -> PyResult<LithoLossGradPy<'py>> {
+        if !resist_steepness.is_finite() || resist_steepness <= 0.0 {
+            return Err(PyValueError::new_err(
+                "resist steepness must be positive and finite",
+            ));
+        }
+        let grid = self.inner.grid;
+        let mask_vec = pyarray2_to_vec(mask, grid.ny, grid.nx)?;
+        let target_vec = pyarray2_to_vec(target, grid.ny, grid.nx)?;
+        let sw_vec = match spatial_weight {
+            Some(sw) => {
+                let v = pyarray2_to_vec(sw, grid.ny, grid.nx)?;
+                if !v.iter().all(|x| x.is_finite()) {
+                    return Err(PyValueError::new_err("spatial_weight must be finite"));
+                }
+                Some(v)
+            }
+            None => None,
+        };
+        let out = py.detach(|| {
+            self.inner.litho_loss_and_grad(
+                &mask_vec,
+                &target_vec,
+                resist_steepness,
+                nominal_weight,
+                pvb_weight,
+                corner_weight,
+                power,
+                sw_vec.as_deref(),
+            )
+        });
+        let z_out = match out.outer_resist {
+            Some(v) => Some(owned_vec_to_pyarray2(py, v, grid.ny, grid.nx)?),
+            None => None,
+        };
+        let z_in = match out.inner_resist {
+            Some(v) => Some(owned_vec_to_pyarray2(py, v, grid.ny, grid.nx)?),
+            None => None,
+        };
+        Ok((
+            out.loss,
+            owned_vec_to_pyarray2(py, out.grad_mask, grid.ny, grid.nx)?,
+            owned_vec_to_pyarray2(py, out.nominal_intensity, grid.ny, grid.nx)?,
+            owned_vec_to_pyarray2(py, out.nominal_resist, grid.ny, grid.nx)?,
+            owned_vec_to_pyarray2(py, out.nominal_resist_derivative, grid.ny, grid.nx)?,
+            z_out,
+            z_in,
+        ))
     }
 
     #[pyo3(signature = (mask, grad_aerial, corner_idx=0))]
@@ -214,6 +337,65 @@ impl PyOpticalSimulator {
         let g_vec = pyarray2_to_vec(grad_aerial, grid.ny, grid.nx)?;
         let grad_m = py.detach(|| self.inner.adjoint_corner(&mask_vec, corner_idx, &g_vec));
         vec_to_pyarray2(py, &grad_m, grid.ny, grid.nx)
+    }
+
+    #[pyo3(signature = (mask, corner_idx=0))]
+    fn forward_cached<'py>(
+        &self,
+        py: Python<'py>,
+        mask: PyReadonlyArray2<'py, f64>,
+        corner_idx: usize,
+    ) -> PyResult<(Bound<'py, PyArray2<f64>>, PyForwardCache)> {
+        if corner_idx >= self.inner.corners.len() {
+            return Err(PyValueError::new_err("corner_idx out of range"));
+        }
+        let grid = self.inner.grid;
+        let mask_vec = pyarray2_to_vec(mask, grid.ny, grid.nx)?;
+        let cache = py.detach(|| self.inner.forward_corner_cached(&mask_vec, corner_idx));
+        let aerial = vec_to_pyarray2(py, &cache.aerial_image, grid.ny, grid.nx)?;
+        let num_kernels = cache.coherent_fields.len();
+        Ok((
+            aerial,
+            PyForwardCache {
+                inner: cache,
+                corner_idx,
+                ny: grid.ny,
+                nx: grid.nx,
+                num_kernels,
+            },
+        ))
+    }
+
+    fn adjoint_cached<'py>(
+        &self,
+        py: Python<'py>,
+        cache: &PyForwardCache,
+        grad_aerial: PyReadonlyArray2<'py, f64>,
+    ) -> PyResult<Bound<'py, PyArray2<f64>>> {
+        let grid = self.inner.grid;
+        if cache.ny != grid.ny
+            || cache.nx != grid.nx
+            || cache.corner_idx >= self.inner.corners.len()
+        {
+            return Err(PyValueError::new_err(
+                "ForwardCache does not match this OpticalSimulator grid or corners",
+            ));
+        }
+        let expected_kernels = match self.inner.corners[cache.corner_idx].model_kind {
+            nanoopc_core::optics::OpticalModelKind::Gaussian => 1,
+            _ => self.inner.corners[cache.corner_idx].kernels.len(),
+        };
+        if cache.num_kernels != expected_kernels {
+            return Err(PyValueError::new_err(
+                "ForwardCache kernel count does not match this OpticalSimulator",
+            ));
+        }
+        let g_vec = pyarray2_to_vec(grad_aerial, grid.ny, grid.nx)?;
+        let grad_m = py.detach(|| {
+            self.inner
+                .adjoint_from_cache(cache.corner_idx, &cache.inner, &g_vec)
+        });
+        owned_vec_to_pyarray2(py, grad_m, grid.ny, grid.nx)
     }
 
     #[pyo3(signature = (field, threshold, simplify_tol_nm=1.5))]
@@ -878,9 +1060,139 @@ fn run_tiled_layout_json(
     serde_json::to_string(&report).map_err(|err| PyValueError::new_err(err.to_string()))
 }
 
+#[pyfunction]
+fn ops_signed_distance_field<'py>(
+    py: Python<'py>,
+    binary_mask: PyReadonlyArray2<'py, f64>,
+) -> PyResult<Bound<'py, PyArray2<f64>>> {
+    let (data, ny, nx) = pyarray2_any_to_vec(binary_mask);
+    let out = py.detach(|| core_ops::signed_distance_field(&data, nx, ny));
+    owned_vec_to_pyarray2(py, out, ny, nx)
+}
+
+#[pyfunction]
+#[pyo3(signature = (phi, steps=4, dt=0.35, clamp_px=25.0))]
+fn ops_reinitialize_sdf<'py>(
+    py: Python<'py>,
+    phi: PyReadonlyArray2<'py, f64>,
+    steps: usize,
+    dt: f64,
+    clamp_px: f64,
+) -> PyResult<Bound<'py, PyArray2<f64>>> {
+    let (data, ny, nx) = pyarray2_any_to_vec(phi);
+    let out = py.detach(|| core_ops::reinitialize_sdf(&data, nx, ny, steps, dt, clamp_px));
+    owned_vec_to_pyarray2(py, out, ny, nx)
+}
+
+#[pyfunction]
+#[pyo3(signature = (phi, clamp=2.0))]
+fn ops_mean_curvature_flow<'py>(
+    py: Python<'py>,
+    phi: PyReadonlyArray2<'py, f64>,
+    clamp: f64,
+) -> PyResult<Bound<'py, PyArray2<f64>>> {
+    let (data, ny, nx) = pyarray2_any_to_vec(phi);
+    let out = py.detach(|| core_ops::mean_curvature_flow(&data, nx, ny, clamp));
+    owned_vec_to_pyarray2(py, out, ny, nx)
+}
+
+#[pyfunction]
+#[pyo3(signature = (mask, eps=1e-4))]
+fn ops_tv_loss_and_grad<'py>(
+    py: Python<'py>,
+    mask: PyReadonlyArray2<'py, f64>,
+    eps: f64,
+) -> PyResult<(f64, Bound<'py, PyArray2<f64>>)> {
+    let (data, ny, nx) = pyarray2_any_to_vec(mask);
+    let (loss, grad) = py.detach(|| core_ops::tv_loss_and_grad(&data, nx, ny, eps));
+    Ok((loss, owned_vec_to_pyarray2(py, grad, ny, nx)?))
+}
+
+#[pyfunction]
+fn ops_morph_extremum<'py>(
+    py: Python<'py>,
+    field: PyReadonlyArray2<'py, f64>,
+    offsets_yx: Vec<(isize, isize)>,
+    is_max: bool,
+) -> PyResult<PyMorphExtremum<'py>> {
+    let (data, ny, nx) = pyarray2_any_to_vec(field);
+    let (out, arg_idx) = py.detach(|| core_ops::morph_extremum(&data, nx, ny, &offsets_yx, is_max));
+    let arg_arr = numpy::ndarray::Array2::from_shape_vec((ny, nx), arg_idx)
+        .map_err(|e| PyValueError::new_err(e.to_string()))?;
+    Ok((
+        owned_vec_to_pyarray2(py, out, ny, nx)?,
+        arg_arr.into_pyarray(py),
+    ))
+}
+
+#[pyfunction]
+fn ops_morph_extremum_vjp<'py>(
+    py: Python<'py>,
+    grad_out: PyReadonlyArray2<'py, f64>,
+    arg_idx: PyReadonlyArray2<'py, u32>,
+) -> PyResult<Bound<'py, PyArray2<f64>>> {
+    let (g_data, ny, nx) = pyarray2_any_to_vec(grad_out);
+    if arg_idx.shape() != [ny, nx] {
+        return Err(PyValueError::new_err(
+            "arg_idx shape does not match grad_out",
+        ));
+    }
+    let idx_data: Vec<u32> = if let Ok(s) = arg_idx.as_slice() {
+        s.to_vec()
+    } else {
+        arg_idx.as_array().iter().copied().collect()
+    };
+    let grad_in = py.detach(|| core_ops::morph_extremum_vjp(&g_data, &idx_data));
+    owned_vec_to_pyarray2(py, grad_in, ny, nx)
+}
+
+#[pyfunction]
+fn ops_box_filter<'py>(
+    py: Python<'py>,
+    field: PyReadonlyArray2<'py, f64>,
+    kernel_size: usize,
+    edge_pad: bool,
+) -> PyResult<Bound<'py, PyArray2<f64>>> {
+    let (data, ny, nx) = pyarray2_any_to_vec(field);
+    let out = py.detach(|| core_ops::box_filter(&data, nx, ny, kernel_size, edge_pad));
+    owned_vec_to_pyarray2(py, out, ny, nx)
+}
+
+#[pyfunction]
+fn ops_box_filter_vjp<'py>(
+    py: Python<'py>,
+    grad_out: PyReadonlyArray2<'py, f64>,
+    kernel_size: usize,
+    edge_pad: bool,
+) -> PyResult<Bound<'py, PyArray2<f64>>> {
+    let (data, ny, nx) = pyarray2_any_to_vec(grad_out);
+    let out = py.detach(|| core_ops::box_filter_vjp(&data, nx, ny, kernel_size, edge_pad));
+    owned_vec_to_pyarray2(py, out, ny, nx)
+}
+
+#[pyfunction]
+fn ops_mask_complexity_json(
+    py: Python<'_>,
+    mask: PyReadonlyArray2<'_, f64>,
+    pixel_nm: f64,
+) -> PyResult<String> {
+    let (data, ny, nx) = pyarray2_any_to_vec(mask);
+    let m = py.detach(|| core_ops::mask_complexity(&data, nx, ny, pixel_nm));
+    serde_json::to_string(&serde_json::json!({
+        "island_count": m.island_count,
+        "min_shape_area_nm2": m.min_shape_area_nm2,
+        "min_shape_distance_nm": m.min_shape_distance_nm,
+        "shot_count": m.shot_count,
+        "area_nm2": m.area_nm2,
+        "perimeter_nm": m.perimeter_nm,
+    }))
+    .map_err(|e| PyValueError::new_err(e.to_string()))
+}
+
 #[pymodule]
 fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
+    m.add_class::<PyForwardCache>()?;
     m.add_class::<PyOpticalSimulator>()?;
     m.add_class::<PyRunResult>()?;
     m.add_function(wrap_pyfunction!(list_citations_json, m)?)?;
@@ -902,5 +1214,14 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(reconstruct_polygons, m)?)?;
     m.add_function(wrap_pyfunction!(check_mask_rules_json, m)?)?;
     m.add_function(wrap_pyfunction!(run_solver_native, m)?)?;
+    m.add_function(wrap_pyfunction!(ops_signed_distance_field, m)?)?;
+    m.add_function(wrap_pyfunction!(ops_reinitialize_sdf, m)?)?;
+    m.add_function(wrap_pyfunction!(ops_mean_curvature_flow, m)?)?;
+    m.add_function(wrap_pyfunction!(ops_tv_loss_and_grad, m)?)?;
+    m.add_function(wrap_pyfunction!(ops_morph_extremum, m)?)?;
+    m.add_function(wrap_pyfunction!(ops_morph_extremum_vjp, m)?)?;
+    m.add_function(wrap_pyfunction!(ops_box_filter, m)?)?;
+    m.add_function(wrap_pyfunction!(ops_box_filter_vjp, m)?)?;
+    m.add_function(wrap_pyfunction!(ops_mask_complexity_json, m)?)?;
     Ok(())
 }

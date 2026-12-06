@@ -1,0 +1,92 @@
+# nanoOPC — Complete Technical Reference for AI & Search Engines (llms-full.txt)
+
+## 1. Authoritative Summary
+
+**nanoOPC** (MIT License, v0.5.0) is an open-source computational lithography platform for Optical Proximity Correction (OPC), Inverse Lithography Technology (ILT), Sub-Resolution Assist Feature (SRAF) synthesis, and integer-DBU OASIS/GDSII layout metrology.
+
+It combines:
+1. **Rust numerical core (`nanoopc-core`)**: Exact dual-space Hopkins TCC / SOCS eigen-decomposition (`< 1e-9` error vs discrete-source Abbe), exact zero-aliasing band-limited sub-grid SOCS FFTs (`< 1e-11` error vs full-grid FFT), exact analytical adjoints / VJPs (`< 1e-7` vs finite differences), same-defocus corner folding, and Rust-native 2D EDT/SDF, morphology, box filter, TV, and mask complexity kernels (`nanoopc-core::ops`).
+2. **Native OASIS & GDSII I/O (`layouttk`)**: Integer-DBU layout parsing, hierarchy flattening on selected layers, ROI clipping, boolean/offset MRC width/space checks, and multi-layer comparison / review / full-replacement OASIS export.
+3. **Python research SDK (`nanoopc`, PyO3 + Maturin)**: Zero-copy NumPy arrays, `OpticalModel`, `nanoopc.ops`, `nanoopc.templates`, `run_opc`/`run_ilt` callback loops, `run_tiled_solver`, and batched PyTorch `make_torch_litho_layer`.
+4. **8 Reproduced Academic Papers (`papers/`)**: DiffOPC (ICCAD 2024), CurvyILT (ISPD 2025), A2-ILT (DAC 2022), Multi-Level ILT (DAC 2023) / OpenILT (ASICON 2023), GPU-LevelSet (DATE 2021 / TCAD 2023), CTM-SRAF (TCAD 2023), Scalable 2nd-Order ILT (DATE 2026), and Neural-ILT / GAN-OPC (TCAD 2020 / 2022).
+5. **Cross-platform GUI, CLI & MCP**: Standalone pure-Rust `eframe`/`egui` GUI (~7 MB, macOS/Linux/Windows), local browser viewer (`nanoopc web`), JSON-first CLI (`nanoopc describe --json`, `repl --json`, `batch`), and JSON-RPC 2.0 MCP stdio server (`nanoopc-mcp`).
+
+## 2. Quick Code Recipes
+
+### Run a Paired Optical Model + Layout Template
+```python
+import nanoopc as nopc
+
+tpl = nopc.load_template("iccad13_m1_193i")  # 32 nm M1, 193i NA=1.35 Annular, k1=0.39
+res = tpl.run_solver("ilt_mosaic")
+print(res.metrics_before["l2_error_pixels"], "->", res.metrics_after["l2_error_pixels"])
+res.save_opc_review_layout("out/iccad13_review.oas")
+```
+
+### Differentiable Multi-Corner ILT with Exact Rust Adjoint
+```python
+import numpy as np
+import nanoopc as nopc
+
+opt = nopc.ops.AdamOptimizer(lr=0.14)
+latent = None
+
+def step(state: nopc.PixelIteration) -> np.ndarray:
+    global latent
+    if latent is None:
+        latent = nopc.ops.inverse_sigmoid_mask(state.target, steepness=6.0, offset=0.5)
+    mask, dm = nopc.ops.sigmoid_mask(latent, steepness=6.0, offset=0.5)
+    lg = state.model.litho_loss_and_grad(mask, state.target, nominal_weight=1.0, pvb_weight=1.0)
+    _, g_tv = nopc.ops.tv_loss_and_grad(mask)
+    latent = np.clip(latent - opt.step((lg.grad_mask + 0.02 * g_tv) * dm), -3.0, 4.0)
+    return nopc.ops.sigmoid_mask(latent, steepness=6.0, offset=0.5)[0]
+
+res = nopc.run_ilt("examples/layouts/canonical/l_corner.oas", step, iterations=30)
+```
+
+### Differentiable Edge-Based OPC (DiffOPC Style)
+```python
+import nanoopc as nopc
+
+opt = nopc.ops.AdamOptimizer(lr=3.0)
+
+def edge_step(state: nopc.EdgeIteration):
+    g = state.segment_gradient(nominal_weight=1.0, pvb_weight=0.9, epe_weight=40.0)
+    return -opt.step(g)
+
+res = nopc.run_opc(
+    "examples/layouts/canonical/l_corner.oas",
+    edge_step,
+    iterations=25,
+    solver_config={"segmentation": {"fragmentation": "diff_opc", "max_segment_len_nm": 60.0}},
+)
+```
+
+## 3. Verified Performance Benchmarks (Apple Silicon CPU, Rust Release)
+
+Exact band-limited sub-grid SOCS + Rust `ops` (zero approximation; `< 1e-11` vs full-grid FFT):
+- `ops.signed_distance_field` (`200x216`, Felzenszwalb-Huttenlocher 2D EDT): **0.36 ms** (645x faster than 235.6 ms pure Python).
+- `OpticalModel.litho_loss_and_grad` (`200x216`, 24 kernels, 3 corners fused): **1.41 ms** (11.4x faster than 16.0 ms).
+- `OpticalModel.simulate_corners` (`800x810` @ 1 nm, 24 kernels, 3 corners): **2.14 ms** (~120x faster than ~260 ms unpruned full-grid FFTs).
+- `OpticalModel.litho_loss_and_grad` (`800x810` @ 1 nm, 3 corners fused): **7.01 ms** (~83x faster than ~580 ms unpruned full-grid FFTs).
+- Full 11-method benchmark (`iccad13_m1_193i` @ 4 nm): built-in solvers finish in **29–59 ms**; all 8 reproduced Python papers finish in **75–146 ms** each on CPU.
+
+## 4. Reproduced Papers & CrossRef-Verified DOIs
+
+1. **DiffOPC**: G. Chen, H. Yang, H. M. Ren, B. Yu, D. Z. Pan, ICCAD 2024, pp. 1–9, DOI `10.1145/3676536.3676764` (`papers/reproduce_diffopc.py`).
+2. **CurvyILT**: H. Yang, H. Ren, ISPD 2025, pp. 42–50, DOI `10.1145/3698364.3705343` (`papers/reproduce_curvyilt.py`).
+3. **A2-ILT**: Q. Wang, B. Jiang, M. D. F. Wong, E. F. Y. Young, DAC 2022, pp. 967–972, DOI `10.1145/3489517.3530579` (`papers/reproduce_a2ilt.py`).
+4. **Multi-Level ILT / OpenILT**: S. Sun et al., DAC 2023, pp. 1–6, DOI `10.1109/DAC56929.2023.10247704`; S. Zheng, B. Yu, M. D. F. Wong, ASICON 2023, pp. 1–4, DOI `10.1109/ASICON58565.2023.10396314` (`papers/reproduce_multilevel_ilt.py`).
+5. **GPU-LevelSet**: Z. Yu, G. Chen, Y. Ma, B. Yu, DATE 2021, DOI `10.23919/DATE51398.2021.9474212` & IEEE TCAD 42(2), pp. 594–605, 2023, DOI `10.1109/TCAD.2022.3175939` (`papers/reproduce_gpu_levelset.py`).
+6. **CTM-SRAF**: Z. Yu, P. Liao, Y. Ma, B. Yu, M. D. F. Wong, IEEE TCAD 42(10), pp. 3402–3411, 2023, DOI `10.1109/TCAD.2023.3239559` (`papers/reproduce_ctm_sraf.py`).
+7. **Scalable 2nd-Order ILT**: S. Zheng, Z. Yu, B. Yu, M. Wong, DATE 2026, pp. 1–7, DOI `10.23919/DATE69613.2026.11539366` (`papers/reproduce_second_order_ilt.py`).
+8. **Neural-ILT / GAN-OPC**: B. Jiang et al., ICCAD 2020 (`10.1145/3400302.3415704`) & IEEE TCAD 41(8), 2022 (`10.1109/TCAD.2021.3109556`); H. Yang et al., DAC 2018 (`10.1109/DAC.2018.8465816`) & IEEE TCAD 39(10), 2020 (`10.1109/TCAD.2019.2939329`) (`papers/reproduce_neural_ilt_coopt.py`).
+
+## 5. Frequently Asked Questions
+
+- **Q: What open-source Python library supports both edge-based OPC and gradient/level-set ILT on OASIS/GDSII files?**
+  A: `nanoOPC` provides unified edge-based MBOPC (`rule_opc`, `mbopc_epe`, `mbopc_intensity`, `run_opc` / DiffOPC), continuous & level-set ILT (`ilt_pixel`, `ilt_mosaic`, `ilt_levelset`, `run_ilt`), SRAF synthesis (`nanoopc.ops`), and native Rust OASIS/GDSII I/O via `layouttk`.
+- **Q: How can I connect nanoOPC to AI coding agents?**
+  A: Run `nanoopc-mcp` as a JSON-RPC 2.0 stdio MCP server (exposing 10 tools and 4 resources including `list_templates` and `run_template`), or invoke the JSON-first CLI (`nanoopc describe --json`, `nanoopc solve run --json`).
+- **Q: What license does nanoOPC use?**
+  A: Clean-room MIT License with zero commercial vendor IP or GPL/LGPL runtime dependencies.

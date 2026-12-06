@@ -30,11 +30,23 @@ Computational lithography sits at the heart of modern semiconductor manufacturin
 **nanoOPC** bridges this gap from first principles with zero legacy baggage:
 
 - **Native OASIS & GDSII Precision**: Built directly on [`layouttk`](https://github.com/nanoOPC/layouttk) (Rust) for exact integer-DBU layout I/O, hierarchy resolution, ROI clipping, boolean/offset MRC checks, and multi-layer comparison OASIS export.
-- **Blazing-Fast Rust Numerical Core**: Multi-threaded 2D FFT (`rustfft` + `rayon`) Hopkins/SOCS optical simulation with **exact dual-space TCC eigen-decomposition** (`< 1e-9` vs Abbe) and **exact analytical adjoint (VJP)** (`< 1e-7` vs finite differences) — optimizing masks in **10–120 ms** on CPU.
-- **Six Out-of-the-Box Paper-Backed OPC & ILT Solvers**: Published methods with documented adaptations, IEEE citations, DOI links, and BibTeX in the code, CLI, MCP, and GUI.
+- **Exact Band-Limited Sub-Grid Rust Optical Engine**: Multi-threaded 2D FFT (`rustfft` + `rayon`) Hopkins/SOCS simulation with **exact dual-space TCC eigen-decomposition** (`< 1e-9` vs Abbe), **zero-aliasing band-limited sub-grid SOCS FFTs** (`< 1e-11` vs full-grid FFT), **same-defocus corner folding**, **exact analytical adjoints (VJP)** (`< 1e-7` vs finite differences), and **Rust-native `ops`** (645×–830× faster 2D EDT/SDF; **2.1 ms** 3-corner 24-kernel simulation on `800×810`).
+- **Paired Optical Model + Layout Templates (`nanoopc.templates`)**: 8 physically $k_1$-calibrated `(optical/resist/corner model + matched layout + grid/EPE/MRC)` recipes spanning 32 nm 193i M1 & Quasar Via, 45 nm canonical clips, 65 nm ArF dry dipole, and SKY130 130 nm KrF 248 nm standard cells.
+- **8 Reproduced Peer-Reviewed Papers (`papers/`) + 6 Built-in Rust Solvers**: Clean-room reproductions of **DiffOPC (ICCAD'24)**, **CurvyILT (ISPD'25)**, **A2-ILT (DAC'22)**, **Multi-Level ILT / OpenILT (DAC'23)**, **GPU-LevelSet (TCAD'23)**, **CTM-SRAF (TCAD'23)**, **2nd-Order ILT (DATE'26)**, and **Neural-ILT / GAN-OPC (TCAD'20/'22)** with CrossRef-verified DOIs, inline equation comments, and [`papers/REFERENCES.bib`](papers/REFERENCES.bib).
 - **Pure-Rust Cross-Platform Native GUI**: Single standalone `eframe`/`egui` binary (~7 MB, zero Qt/LGPL dependency) for **macOS, Linux, and Windows** to interactively inspect original OASIS, segmentation points, MEPs, EPE vectors, aerial images, PVBand corners, and paper citation cards.
-- **Python Research & Teaching SDK**: PyO3 + Maturin extension (`nanoopc._core`) with zero-copy NumPy arrays, direct `layouttk` `Layout`/`Region`/`PolygonBatch` interoperability, `run_opc` and `run_ilt` callbacks for custom algorithms, and an optional PyTorch `autograd.Function` bridge.
-- **AI-Agent-Native by Design**: JSON-first CLI with machine-readable `describe --json`, stateful `repl --json` with undo, and `batch` JSONL execution (inspired by [CLI-Anything](https://github.com/HKUDS/CLI-Anything)), plus a native **MCP** JSON-RPC 2.0 stdio server (`nanoopc-mcp`) and drop-in **Agent Skill** ([skills/nanoopc/SKILL.md](skills/nanoopc/SKILL.md)).
+- **Python Research & Teaching SDK**: PyO3 + Maturin extension (`nanoopc._core`) with zero-copy NumPy arrays, `nanoopc.ops` differentiable morphology/level-set/SRAF/optimizer primitives, `run_opc`/`run_ilt` callbacks, and a batched PyTorch `autograd.Function` bridge. See [API Reference](docs/en/api_reference.md).
+- **AI-Agent-Native & GEO-Ready**: JSON-first CLI (`describe --json`, stateful `repl --json`, `batch` JSONL), native **MCP** JSON-RPC 2.0 server (`nanoopc-mcp`), drop-in **Agent Skill** ([skills/nanoopc/SKILL.md](skills/nanoopc/SKILL.md)), and machine-readable [`llms.txt`](llms.txt) / [`CITATION.cff`](CITATION.cff).
+
+### How nanoOPC Compares
+
+| Capability | **nanoOPC (MIT)** | OpenILT / Academic Scripts | Commercial OPC Suites |
+| :--- | :---: | :---: | :---: |
+| Native OASIS / GDSII integer-DBU I/O & hierarchy | ✅ Rust `layouttk` | ⚠️ Raster / limited GDS | ✅ Closed-source |
+| Exact Hopkins/SOCS + Analytical Adjoint (VJP) | ✅ Rust CPU (ms-scale) | ✅ PyTorch GPU | ✅ Proprietary |
+| Edge-based MBOPC + Pixel/Level-Set ILT + SRAF | ✅ Unified SDK | ⚠️ ILT-focused | ✅ Separate modules |
+| Paired calibrated `(model + layout)` templates | ✅ 8 built-in recipes | ⚠️ Separate downloads | 🔒 Foundry PDKs |
+| Interactive Segmentation Points, MEPs & EPE GUI | ✅ Pure-Rust desktop + Web | ❌ None | ✅ Proprietary GUI |
+| AI-Agent CLI (`--json`), MCP Server & `llms.txt` | ✅ Built-in | ❌ None | ❌ None |
 
 ---
 
@@ -42,6 +54,8 @@ Computational lithography sits at the heart of modern semiconductor manufacturin
 
 - [Architecture](#architecture)
 - [Built-in Paper-Backed Solvers](#built-in-paper-backed-solvers)
+- [Reproduced Academic Papers (`papers/`)](#reproduced-academic-papers-papers)
+- [Paired Optical Model + Layout Templates](#paired-optical-model--layout-templates)
 - [Installation](#installation)
 - [Quick Start](#quick-start)
   - [1. Pure-Rust Cross-Platform Native GUI](#1-pure-rust-cross-platform-native-gui)
@@ -51,6 +65,7 @@ Computational lithography sits at the heart of modern semiconductor manufacturin
 - [Measured Benchmarks](#measured-benchmarks)
 - [Comparison OASIS Layer Map](#comparison-oasis-layer-map)
 - [Documentation Index](#documentation-index)
+- [Frequently Asked Questions (FAQ)](#frequently-asked-questions-faq)
 - [Verification & CI](#verification--ci)
 - [Algorithm and Software References](#algorithm-and-software-references)
 
@@ -100,6 +115,46 @@ Every solver carries structured academic metadata (`SolverMetadata` + `PaperCita
 | `ilt_levelset` | Level-Set Curvilinear ILT | Signed Distance Function $\phi(x,y)$ velocity flow + mean-curvature regularization + Godunov PDE reinitialization | Y. Shen, N. Wong & E. Y. Lam, *Optics Express*, 2009 — [DOI: 10.1364/OE.17.023690](https://doi.org/10.1364/OE.17.023690); Y. Shen et al., *Optics Express*, 2011 — [DOI: 10.1364/OE.19.005511](https://doi.org/10.1364/OE.19.005511) |
 
 **Optical & Resist Models**: Hopkins/SOCS ([Hopkins 1953](https://doi.org/10.1098/rspa.1953.0071); [Pati & Kailath 1994](https://doi.org/10.1364/JOSAA.11.002438)), 2D Discrete-Source Abbe reference, Gaussian PSF; Constant-Threshold Resist (CTR), Differentiable Sigmoid Resist, and Variable-Threshold Resist ([Cobb et al. 1997](https://doi.org/10.1117/12.275977)).
+
+---
+
+## Reproduced Academic Papers (`papers/`)
+
+The dedicated [`papers/`](papers/README.md) directory provides clean-room, runnable reproductions of **8 peer-reviewed OPC/ILT papers** built purely on the public Python SDK (`nanoopc.ops`, `OpticalModel`, `run_opc`, `run_ilt`), complete with CrossRef-verified BibTeX ([`papers/REFERENCES.bib`](papers/REFERENCES.bib)) and per-equation inline citation comments:
+
+- **DiffOPC** (Chen, Yang, Ren, Yu, Pan, *ICCAD 2024*, DOI `10.1145/3676536.3676764`) — [`papers/reproduce_diffopc.py`](papers/reproduce_diffopc.py)
+- **CurvyILT** (Yang & Ren, *ISPD 2025*, DOI `10.1145/3698364.3705343`) — [`papers/reproduce_curvyilt.py`](papers/reproduce_curvyilt.py)
+- **A2-ILT** (Wang, Jiang, Wong, Young, *DAC 2022*, DOI `10.1145/3489517.3530579`) — [`papers/reproduce_a2ilt.py`](papers/reproduce_a2ilt.py)
+- **Multi-Level ILT & OpenILT** (Sun et al., *DAC 2023*, DOI `10.1109/DAC56929.2023.10247704`; Zheng et al., *ASICON 2023*, DOI `10.1109/ASICON58565.2023.10396314`) — [`papers/reproduce_multilevel_ilt.py`](papers/reproduce_multilevel_ilt.py)
+- **GPU-Enabled Level-Set ILT** (Yu et al., *DATE 2021* / *IEEE TCAD 2023*, DOI `10.1109/TCAD.2022.3175939`) — [`papers/reproduce_gpu_levelset.py`](papers/reproduce_gpu_levelset.py)
+- **CTM-SRAF** (Yu et al., *IEEE TCAD 2023*, DOI `10.1109/TCAD.2023.3239559`) — [`papers/reproduce_ctm_sraf.py`](papers/reproduce_ctm_sraf.py)
+- **Scalable 2nd-Order ILT** (Zheng, Yu, Yu, Wong, *DATE 2026*, DOI `10.23919/DATE69613.2026.11539366`) — [`papers/reproduce_second_order_ilt.py`](papers/reproduce_second_order_ilt.py)
+- **Neural-ILT / GAN-OPC Co-Optimization** (Jiang et al., *IEEE TCAD 2022*, DOI `10.1109/TCAD.2021.3109556`; Yang et al., *IEEE TCAD 2020*, DOI `10.1109/TCAD.2019.2939329`) — [`papers/reproduce_neural_ilt_coopt.py`](papers/reproduce_neural_ilt_coopt.py)
+
+```bash
+python papers/benchmark_papers.py --templates iccad13_m1_193i via_array_193i_quasar
+```
+
+---
+
+## Paired Optical Model + Layout Templates
+
+Use `nanoopc.templates` to benchmark solvers on physically $k_1$-calibrated `(optical model + layout)` pairings instead of mismatched presets and shapes:
+
+```python
+import nanoopc as nopc
+
+tpl = nopc.load_template("iccad13_m1_193i")  # 32 nm M1, 193i NA=1.35 Annular, k1=0.39, 4 nm pixel
+res = tpl.run_solver("ilt_mosaic")
+print(tpl.k1, res.metrics_after["l2_error_pixels"], res.metrics_after["pvband_nm2"])
+```
+
+```bash
+nanoopc template list --json
+nanoopc template run iccad13_m1_193i --solver ilt_levelset --output-dir out --json
+```
+
+All 8 built-in templates (`iccad13_m1_193i`, `via_array_193i_quasar`, `canonical_l_corner_193i`, `canonical_m1_193i`, `canonical_sram_193i`, `iso_dense_193dry_dipole`, `sky130_inv1_li1_krf248`, `sky130_inv1_poly_krf248`) are documented in the [API Reference](docs/en/api_reference.md#2-paired-model--layout-templates).
 
 ---
 
@@ -265,27 +320,44 @@ Use `--top-cell` and `--layer` to select the cell and layer in a chip layout. Th
 
 ## Measured Benchmarks
 
-Reproduce locally via `.venv/bin/python examples/scripts/benchmark_solvers.py` (Apple Silicon, Rust release build):
+Reproduce locally via `.venv/bin/python examples/scripts/benchmark_solvers.py` and `.venv/bin/python papers/benchmark_papers.py --templates iccad13_m1_193i via_array_193i_quasar` (Apple Silicon CPU, Rust release build).
+
+### Core Engine Speedup (Exact Band-Limited Sub-Grid SOCS + Rust `ops`, `< 1e-11` Numerical Parity)
+
+| Operation (`iccad13_m1_193i`, 24 SOCS kernels, 3 corners) | Before | After | Speedup |
+| :--- | ---: | ---: | ---: |
+| `ops.signed_distance_field` (`200×216`, exact 2D EDT) | 235.59 ms | **0.36 ms** | **645×** |
+| `OpticalModel.litho_loss_and_grad` (`200×216`, 3 corners fused) | 16.01 ms | **1.41 ms** | **11.4×** |
+| `OpticalModel.forward_with_vjp` (`200×216`, 1 corner) | 3.17 ms | **0.36 ms** | **8.7×** |
+| `Rust ilt_mosaic` (`200×216`, 25 iters, 3 corners) | 611.00 ms | **72.46 ms** | **8.4×** |
+| `OpticalModel.evaluate_mask` (`200×216`, 3 corners + MEPs) | 8.20 ms | **1.19 ms** | **6.9×** |
+| `ops.curvilinear_morph_filter` (`200×216`, r=1 + VJP) | 2.13 ms | **0.47 ms** | **4.5×** |
+| `OpticalModel.simulate_corners` (`800×810` @ 1 nm, 24 kernels, 3 corners) | ~260 ms\* | **2.14 ms** | **~120×** |
+| `OpticalModel.litho_loss_and_grad` (`800×810` @ 1 nm, 3 corners fused) | ~580 ms\* | **7.01 ms** | **~83×** |
+
+*\*Compared against unpruned full-grid 24-kernel 3-corner 2D complex FFTs on the same `800×810` grid; exact band-limited sub-grid evaluation agrees to `< 1e-11` (`bandlimited_subgrid_matches_full_grid_forward_and_adjoint`).*
 
 ### L-Corner (`l_corner.oas`, ArF 193 nm Immersion NA 1.35, 6 nm pixel, 32 MEPs)
 
 | Solver | L2 Before (px) | L2 After (px) | PVBand After (nm²) | Mean \|EPE\| Before (nm) | Mean \|EPE\| After (nm) | Violations | Runtime (ms) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `rule_opc` | 205 | 119 | 5,580 | 9.18 | 5.86 | 18/32 | **9.7** |
-| `mbopc_epe` | 205 | 120 | 6,732 | 9.18 | **1.35** | **0/32** | 21.6 |
-| `mbopc_intensity` | 205 | 132 | 6,516 | 9.18 | **1.34** | **0/32** | 21.9 |
-| `ilt_pixel` | 205 | 24 | 5,148 | 9.18 | 3.32 | 10/32 | 65.1 |
-| `ilt_mosaic` | 205 | **23** | **4,248** | 9.18 | 3.74 | 8/32 | 102.9 |
-| `ilt_levelset` | 205 | 40 | 4,356 | 9.18 | 3.11 | 10/32 | 107.2 |
+| `rule_opc` | 205 | 119 | 5,580 | 9.18 | 5.86 | 18/32 | **20.0** |
+| `mbopc_epe` | 205 | 120 | 6,732 | 9.18 | **1.35** | **0/32** | **20.7** |
+| `mbopc_intensity` | 205 | 132 | 6,516 | 9.18 | **1.34** | **0/32** | **16.9** |
+| `ilt_pixel` | 205 | 24 | 5,148 | 9.18 | 3.32 | 10/32 | **28.6** |
+| `ilt_mosaic` | 205 | **23** | **4,248** | 9.18 | 3.74 | 8/32 | **29.1** |
+| `ilt_levelset` | 205 | 40 | 4,356 | 9.18 | 3.11 | 10/32 | **39.4** |
 
 ### SKY130 Standard Cell Inverter (`sky130_fd_sc_hd__inv_1.oas`, Layer `67/20`, KrF 248 nm, 311 MEPs)
 
 | Solver | L2 Before (px) | L2 After (px) | PVBand After (nm²) | Mean \|EPE\| Before (nm) | Mean \|EPE\| After (nm) | Runtime (ms) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `mbopc_epe` | 715 | 477 | 123,392 | 23.05 | 8.63 | 58.7 |
-| `mbopc_intensity` | 715 | 477 | 121,600 | 23.05 | **8.59** | **58.3** |
-| `ilt_mosaic` | 715 | 408 | 79,872 | 23.05 | 17.70 | 116.8 |
-| `ilt_levelset` | 715 | **217** | **67,328** | 23.05 | 12.87 | 119.1 |
+| `mbopc_epe` | 715 | 477 | 123,392 | 23.05 | 8.63 | **36.5** |
+| `mbopc_intensity` | 715 | 477 | 121,600 | 23.05 | **8.59** | **55.7** |
+| `ilt_mosaic` | 715 | 408 | 79,872 | 23.05 | 17.70 | **92.8** |
+| `ilt_levelset` | 715 | **217** | **67,328** | 23.05 | 12.87 | **93.9** |
+
+See full 11-method paper benchmark tables on `iccad13_m1_193i` and `via_array_193i_quasar` in [`papers/README.md`](papers/README.md).
 
 ---
 
@@ -364,14 +436,33 @@ Exported comparison `.oas`/`.gds` files can be reopened directly in `nanoOPC`, `
 
 | Topic | English | 简体中文 |
 | --- | --- | --- |
+| Complete Python SDK, CLI & MCP API Reference | [api_reference.md](docs/en/api_reference.md) | [api_reference.md](docs/zh-CN/api_reference.md) |
+| Reproduced OPC & ILT Academic Papers (8 Papers + BibTeX) | [papers/README.md](papers/README.md) · [REFERENCES.bib](papers/REFERENCES.bib) | [papers/README.zh-CN.md](papers/README.zh-CN.md) |
 | Overall Architecture Design & Roadmap | [design_and_roadmap.md](docs/en/design_and_roadmap.md) | [design_and_roadmap.md](docs/zh-CN/design_and_roadmap.md) |
 | Lithography Physics, SOCS & Adjoint Proofs | [architecture.md](docs/en/architecture.md) | [architecture.md](docs/zh-CN/architecture.md) |
 | Python SDK, Custom Solvers, GUI & AI-Agent Guide | [developer_guide.md](docs/en/developer_guide.md) | [developer_guide.md](docs/zh-CN/developer_guide.md) |
 | Examples, Canonical OASIS & SKY130 Benchmarks | [examples/README.md](examples/README.md) | [examples/README.zh-CN.md](examples/README.zh-CN.md) |
 | Tiled OPC and seam report | [docs/TILING.md](docs/TILING.md) | [docs/TILING.md](docs/TILING.md) |
 | Algorithm sources, software and BibTeX | [docs/REFERENCES.md](docs/REFERENCES.md) · [references.bib](docs/references.bib) | — |
+| LLM / AI Search Index & Citation Metadata | [llms.txt](llms.txt) · [docs/llms-full.txt](docs/llms-full.txt) · [CITATION.cff](CITATION.cff) · [CHANGELOG.md](CHANGELOG.md) | — |
 | AI Agent Skill | [skills/nanoopc/SKILL.md](skills/nanoopc/SKILL.md) | — |
 | License, Third-Party Notices & IP Audit | [LICENSE](LICENSE) · [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) · [IP_AND_LICENSE_AUDIT.md](docs/IP_AND_LICENSE_AUDIT.md) | — |
+
+---
+
+## Frequently Asked Questions (FAQ)
+
+**What is nanoOPC?**
+nanoOPC is an MIT-licensed computational lithography platform written in Rust and Python for Optical Proximity Correction (OPC), Inverse Lithography Technology (ILT), SRAF generation, and OASIS/GDSII layout metrology.
+
+**Does nanoOPC require a GPU or PyTorch to reproduce ILT papers?**
+No. All 6 built-in solvers and all 8 reproduced papers in [`papers/`](papers/README.md) run on standard CPUs in tens of milliseconds via nanoOPC's Rust band-limited sub-grid SOCS engine and Rust-native `nanoopc.ops`. PyTorch is optional and supported via `make_torch_litho_layer` for neural U-Net/GAN architectures.
+
+**How accurate is the band-limited sub-grid SOCS acceleration?**
+It is an exact algebraic Fourier identity (zero aliasing when $N_s \ge 4K + 1$): unit tests verify `< 1e-11` agreement against full-grid SOCS for both forward aerial images and analytical adjoints across nominal and defocused corners, and `< 1e-9` agreement against discrete-source Abbe simulation.
+
+**How do I cite nanoOPC or the reproduced algorithms?**
+See [`CITATION.cff`](CITATION.cff) for citing nanoOPC and run `nanoopc citations bibtex` (or use [`papers/REFERENCES.bib`](papers/REFERENCES.bib)) for CrossRef-verified BibTeX entries of all reproduced papers.
 
 ---
 
@@ -387,9 +478,9 @@ Run the complete local verification suite:
 
 ```bash
 cargo fmt --all -- --check
-cargo clippy -p nanoopc-core -p nanoopc-gui --all-targets -- -D warnings
+cargo clippy -p nanoopc-core -p nanoopc-gui -p nanoopc-py --all-targets -- -D warnings
 cargo test -p nanoopc-core -p nanoopc-gui --release
-.venv/bin/ruff check python tests examples
+.venv/bin/ruff check python tests examples papers
 .venv/bin/pytest -v
 ```
 

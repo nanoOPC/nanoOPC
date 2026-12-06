@@ -13,11 +13,12 @@ Always start with machine-readable discovery or layout inspection using `--json`
 
 ```bash
 nanoopc describe --json
+nanoopc template list --json
 nanoopc layout inspect input.oas --json
 nanoopc solve list --json
 ```
 
-Read `data.top_cells`, `data.layers`, and `data.dbu_nm` before choosing a target layer (`layer/datatype`, e.g., `1/0` or `67/20`).
+Read `data.top_cells`, `data.layers`, and `data.dbu_nm` before choosing a target layer (`layer/datatype`, e.g., `1/0` or `67/20`). For physically $k_1$-calibrated model+layout pairings (32 nm 193i M1, Quasar Via, 65 nm dipole, SKY130 248 nm), use `nanoopc template inspect <id> --json` and `nanoopc template run <id> --solver ilt_mosaic --json`.
 
 ## 2. Inspect Segmentation Points & Model Evaluation Points (MEPs)
 
@@ -73,7 +74,9 @@ For parallel/scripted pipelines, stream JSONL requests into `nanoopc batch -`:
 
 ## 5. MCP Server Integration
 
-Register `nanoopc-mcp` (or `nanoopc mcp`) as a stdio MCP server in Claude Code, Codex, Cursor, or Antigravity to expose `inspect_layout`, `inspect_segmentation_and_meps`, `run_opc_ilt`, `compare_solvers`, and `get_citations` directly as structured tools.
+Register `nanoopc-mcp` (or `nanoopc mcp`) as a stdio MCP server in Claude Code, Codex, Cursor, or Antigravity to expose `list_solvers`, `list_citations`, `list_templates`, `inspect_template`, `run_template`, `inspect_layout`, `inspect_segmentation`, `create_canonical_layout`, `run_opc_ilt`, and `compare_solvers` (plus resources `nanoopc://solvers`, `nanoopc://citations`, `nanoopc://presets`, `nanoopc://templates`).
+
+See [`docs/en/api_reference.md`](../../docs/en/api_reference.md) for the full Python SDK (`OpticalModel`, `nanoopc.ops`, `nanoopc.templates`, `run_opc`, `run_ilt`) and [`papers/README.md`](../../papers/README.md) for all 8 reproduced peer-reviewed OPC/ILT papers.
 
 ## 6. Verification & Citations
 

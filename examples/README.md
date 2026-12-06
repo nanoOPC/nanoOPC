@@ -30,4 +30,9 @@ English | [简体中文](README.zh-CN.md)
 
 # Run a 25-line custom Python Nesterov ILT solver backed by Rust SOCS adjoints
 .venv/bin/python examples/scripts/custom_solver_demo.py
+
+# Run all 8 reproduced peer-reviewed OPC/ILT papers on paired calibrated templates
+.venv/bin/python papers/benchmark_papers.py --templates iccad13_m1_193i via_array_193i_quasar
 ```
+
+For full peer-reviewed paper reproductions and BibTeX, see [`papers/README.md`](../papers/README.md). For calibrated paired `(optical model + layout)` templates, see `nanoopc template list --json` and [`docs/en/api_reference.md`](../docs/en/api_reference.md).

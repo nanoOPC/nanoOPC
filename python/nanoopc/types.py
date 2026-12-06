@@ -202,6 +202,12 @@ class RunResult:
     def segments(self) -> list[dict[str, Any]]:
         return list(self.segmentation.get("segments", []))
 
+    def mask_complexity(self) -> dict[str, Any]:
+        """Measure paper-standard mask manufacturability (MSA, MSD, #Shots, islands, perimeter)."""
+        from nanoopc.ops import mask_complexity
+
+        return mask_complexity(self.optimized_mask_binary, float(self.grid["pixel_nm"]))
+
     def summary_dict(self, include_meps: bool = False, include_segmentation: bool = False) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "solver": self.solver_metadata.to_dict(),

@@ -153,55 +153,19 @@ where
             dm_dp[i] = theta_m * s * (1.0 - s);
         }
 
-        // Nominal forward + exact analytical adjoint
-        let cache_nom = sim.forward_corner_cached(&mask, 0);
-        let (z_nom, dz_nom) = sim
-            .params
-            .resist
-            .apply_sigmoid(&cache_nom.aerial_image, theta_z);
-
-        let mut loss = 0.0;
-        let mut g_i_nom = vec![0.0f64; n];
-        for i in 0..n {
-            let diff = z_nom[i] - target_binary[i];
-            loss += 0.5 * diff * diff;
-            g_i_nom[i] = diff * dz_nom[i];
-        }
-        let mut grad_m = sim.adjoint_from_cache(0, &cache_nom, &g_i_nom);
-
-        // MOSAIC process-window multi-corner loss: PVBand ||Z_out - Z_in||^2 + corner fidelity
-        if has_pw {
-            let cache_out = sim.forward_corner_cached(&mask, 1);
-            let cache_in = sim.forward_corner_cached(&mask, 2);
-            let (z_out, dz_out) = sim
-                .params
-                .resist
-                .apply_sigmoid(&cache_out.aerial_image, theta_z);
-            let (z_in, dz_in) = sim
-                .params
-                .resist
-                .apply_sigmoid(&cache_in.aerial_image, theta_z);
-
-            let w_pvb = cfg.pvb_weight;
-            let w_corner = 0.35;
-            let mut g_i_out = vec![0.0f64; n];
-            let mut g_i_in = vec![0.0f64; n];
-
-            for i in 0..n {
-                let pvb = z_out[i] - z_in[i];
-                let d_out = z_out[i] - target_binary[i];
-                let d_in = z_in[i] - target_binary[i];
-                loss += 0.5 * w_pvb * pvb * pvb + 0.5 * w_corner * (d_out * d_out + d_in * d_in);
-                g_i_out[i] = (w_pvb * pvb + w_corner * d_out) * dz_out[i];
-                g_i_in[i] = (-w_pvb * pvb + w_corner * d_in) * dz_in[i];
-            }
-
-            let grad_m_out = sim.adjoint_from_cache(1, &cache_out, &g_i_out);
-            let grad_m_in = sim.adjoint_from_cache(2, &cache_in, &g_i_in);
-            for i in 0..n {
-                grad_m[i] += grad_m_out[i] + grad_m_in[i];
-            }
-        }
+        // Fused multi-corner lithography loss & exact analytical adjoint (shared mask FFT + same-defocus folding)
+        let litho = sim.litho_loss_and_grad(
+            &mask,
+            target_binary,
+            theta_z,
+            1.0,
+            if has_pw { cfg.pvb_weight } else { 0.0 },
+            if has_pw { 0.35 } else { 0.0 },
+            2.0,
+            None,
+        );
+        let mut loss = litho.loss;
+        let mut grad_m = litho.grad_mask;
 
         // Smooth TV regularization + progressive binarization penalty M*(1-M)
         let (tv_val, tv_grad) = tv_value_and_grad(&mask, nx, ny);
@@ -454,46 +418,18 @@ where
         }
 
         // Exact SOCS adjoint for nominal + robust process-window corners (Shen et al., 2011)
-        let cache_nom = sim.forward_corner_cached(&mask, 0);
-        let (z_nom, dz_nom) = sim
-            .params
-            .resist
-            .apply_sigmoid(&cache_nom.aerial_image, theta_z);
-        let mut loss = 0.0;
-        let mut g_i_nom = vec![0.0f64; n];
-        for i in 0..n {
-            let diff = z_nom[i] - target_binary[i];
-            loss += 0.5 * diff * diff;
-            g_i_nom[i] = diff * dz_nom[i];
-        }
-        let mut grad_m = sim.adjoint_from_cache(0, &cache_nom, &g_i_nom);
-
-        if has_pw {
-            let cache_out = sim.forward_corner_cached(&mask, 1);
-            let cache_in = sim.forward_corner_cached(&mask, 2);
-            let (z_out, dz_out) = sim
-                .params
-                .resist
-                .apply_sigmoid(&cache_out.aerial_image, theta_z);
-            let (z_in, dz_in) = sim
-                .params
-                .resist
-                .apply_sigmoid(&cache_in.aerial_image, theta_z);
-            let w_rob = 0.35;
-            let mut g_out = vec![0.0f64; n];
-            let mut g_in = vec![0.0f64; n];
-            for i in 0..n {
-                let pvb = z_out[i] - z_in[i];
-                loss += 0.5 * w_rob * pvb * pvb;
-                g_out[i] = w_rob * pvb * dz_out[i];
-                g_in[i] = -w_rob * pvb * dz_in[i];
-            }
-            let gm_out = sim.adjoint_from_cache(1, &cache_out, &g_out);
-            let gm_in = sim.adjoint_from_cache(2, &cache_in, &g_in);
-            for i in 0..n {
-                grad_m[i] += gm_out[i] + gm_in[i];
-            }
-        }
+        let litho = sim.litho_loss_and_grad(
+            &mask,
+            target_binary,
+            theta_z,
+            1.0,
+            if has_pw { 0.35 } else { 0.0 },
+            0.0,
+            2.0,
+            None,
+        );
+        let loss = litho.loss;
+        let grad_m = litho.grad_mask;
 
         // Curvature regularization + normalized CFL-safe velocity update
         let curv = curvature_flow(&phi, nx, ny);

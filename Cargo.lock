@@ -2113,7 +2113,7 @@ dependencies = [
 
 [[package]]
 name = "nanoopc-core"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "layouttk",
  "nalgebra",
@@ -2127,7 +2127,7 @@ dependencies = [
 
 [[package]]
 name = "nanoopc-gui"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "eframe",
  "egui",
@@ -2138,7 +2138,7 @@ dependencies = [
 
 [[package]]
 name = "nanoopc-py"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "nanoopc-core",
  "numpy",

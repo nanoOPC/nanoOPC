@@ -88,6 +88,24 @@ def intensity_step(state):
 - 可直接传入文件路径、`LayoutClip` 或纳米坐标的多边形。需要指定目标层、顶层单元或 ROI 时，先调用 `load_layout(..., layer=..., top_cell=..., roi=...)`。`optical` 选择光学预设，`solver_config` 可设置 `pixel_nm`、`epe_tolerance_nm` 和 `segmentation` 等参数。
 - 如果研究需要完全掌控迭代流程，可以继承 `BaseSolver` 并用 `@nopc.register_solver(...)` 注册。类示例见 [自管理求解器](../../examples/scripts/custom_solver_demo.py)。
 
+### 论文复现与研究算子 API（`nanoopc.ops`、多工艺角伴随、多分辨率暖启动）
+
+为了让研究者无需依赖 PyTorch 或 OpenCV 即可用极少代码复现近年 OPC/ILT 学术论文，Python SDK 提供了一组基于 Rust SOCS FFT 核心的可组合高层原语：
+
+- **光刻模型与版图成对搭配模板（`list_templates`、`load_template`、`register_template`、`BenchmarkTemplate`）**：内置 8 套物理标定并对齐 $k_1$ 区间的“光学/光刻胶/工艺角模型 + 匹配 CD 版图 + 网格/MRC/分段配方”成对模板（如 32nm 级 M1 `iccad13_m1_193i`、70nm 通孔四极照明 `via_array_193i_quasar`、193nm 干式偶极孤密线 `iso_dense_193dry_dipole`、真实开源 SKY130 `sky130_inv1_li1_krf248` / `sky130_inv1_poly_krf248` VTR 等）。每个模板可直接调用 `tpl.k1`、`tpl.load_clip()`、`tpl.build_model()`、`tpl.evaluate_baseline()`、`tpl.run_solver()`、`tpl.run_opc()`、`tpl.run_ilt()` 与 `tpl.export_bundle()`，并同步接入 CLI（`nanoopc template list/inspect/export/run`）与 MCP（`list_templates`、`inspect_template`、`run_template`、`nanoopc://templates`）。
+- **多工艺角光刻损失与缓存式 Rust SOCS 伴随（`OpticalModel.forward_with_vjp`、`OpticalModel.litho_loss_and_grad`、`PixelIteration.litho_gradient`）**：通过 Rust `ForwardCache` 复用正向相干场，避免重复 FFT（约 1.8 倍提速），一次调用即可计算标称 $L_2$/$L_4$ 误差、PVBand $\|Z_{\text{outer}} - Z_{\text{inner}}\|_2^2$、角点保真度及空间注意力加权。`make_torch_litho_layer` 同样复用缓存并支持 `(B, 1, H, W)` 批处理张量，便于对接 GAN-OPC / Neural-ILT / DevelSet 训练。
+- **可微边缘 OPC 梯度投影（`EdgeIteration.segment_gradient`、`sample_at_segments`）**：将像素级多工艺角光学伴随与 DiffOPC 法向带可微 EPE 梯度直接投影到当前已偏移的曼哈顿边缘分段上，支持在 `run_opc` 中结合 Adam 与 MRC 缩步合法化。
+- **物理坐标互转与多级分辨率暖启动（`OpticalModel.world_to_grid`、`grid_to_world`、`boxes_to_polygons`、`sample_field`、`resample_field`、`run_ilt(..., initial_mask=...)`）**：将粗网格阶段返回的 `RunResult` 直接传给细网格 `run_ilt(..., initial_mask=coarse)`，SDK 按精确纳米坐标重采样对齐，并保持 `metrics_before` 始终基于原始未优化目标计算。
+- **可微掩膜算子、优化器、水平集与 SRAF 原语（`nanoopc.ops`）**：
+  - 参数化与滤波：`sigmoid_mask`（支持平移偏移 `offset=0.5`）、`inverse_sigmoid_mask`、`box_filter` 与精确伴随 `box_filter_vjp`、`block_max_filter`。
+  - 可微形态学算子：`disc_kernel`、`dilate`、`erode`、`opening`、`closing`（均支持 `return_vjp=True` 返回精确次梯度 VJP）、`curvilinear_retarget`（CurvyILT CDR）、`curvilinear_morph_filter` 与 `spatial_attention_map`（A2-ILT）。
+  - 正则化与水平集原语：`tv_loss_and_grad`、`binarization_loss_and_grad`、`high_freq_loss_and_grad`（CurvyILT 高频频谱正则）、`curvature_loss_and_grad`、`signed_distance_field`、`reinitialize_sdf`、`mean_curvature_flow` 与 `gradient_magnitude`。
+  - 统一接口优化器（`param = param - opt.step(...)`）：`AdamOptimizer`、`SACGOptimizer`（PRP–FR 自适应共轭梯度 + 动量 + CFL 步长，Yu et al. TCAD'23）与 `HutchinsonSecondOrderOptimizer`（Rademacher 对角 Hessian EMA + 梯度调制，Zheng et al. DATE'26）。
+  - 约束感知 SRAF 生成（CTM-SRAF，Yu et al. TCAD'23）：`sraf_safe_region`、`select_sraf_seeds`（0-1 二次规划 + 精确线搜索）、`evolve_sraf_boxes` 与 `filter_printable_srafs`。
+- **论文标准掩膜可制造性指标（`RunResult.mask_complexity()`、`ops.mask_complexity`、`check_mask_rules`）**：与晶圆 L2、PVBand、EPE 并列输出孤岛数量、最小图形面积（MSA）、最小图形间距（MSD）、曼哈顿水平条带 `#Shots` 数量、周长与面积。
+
+完整可运行的 **DiffOPC (ICCAD'24)**、**CurvyILT (ISPD'25)**、**A2-ILT (DAC'22)**、**Multi-Level ILT (DAC'23)**、**GPU-LevelSet (TCAD'23)**、**CTM-SRAF (TCAD'23)**、**2nd-Order ILT (DATE'26)** 与 **Neural-ILT / GAN-OPC (TCAD'20/'22)** 论文复现与对比基准见 [`papers/`](../../papers/README.zh-CN.md)，完整公共接口与数学定义见 [Python API 参考手册](api_reference.md)。
+
 ## 2. `layouttk` 与 PyTorch 生态互通
 
 - **直接衔接 `layouttk.Layout` / `Region` / `PolygonBatch`**：

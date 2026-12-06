@@ -114,6 +114,25 @@ def _command_catalog() -> dict[str, Any]:
                 "summary": "List all available built-in Rust and custom Python OPC/ILT solvers with formal citations.",
                 "options": ["--json"],
             },
+            "template list": {
+                "summary": "List paired lithography model + layout benchmark templates with k1 factors and calibrated recipes.",
+                "options": ["--json"],
+            },
+            "template inspect": {
+                "summary": "Inspect a paired template's optical/resist recipe and unoptimized baseline printability.",
+                "args": ["TEMPLATE_ID"],
+                "options": ["--json"],
+            },
+            "template export": {
+                "summary": "Export a paired template's OASIS/GDSII layout and calibrated JSON recipe bundle.",
+                "args": ["TEMPLATE_ID", "OUTPUT_DIR"],
+                "options": ["--format oas|gds", "--json"],
+            },
+            "template run": {
+                "summary": "Run an OPC/ILT solver directly on a paired (optical model + layout) benchmark template.",
+                "args": ["TEMPLATE_ID"],
+                "options": ["--solver ilt_mosaic", "--max-iters", "--output-dir", "--json"],
+            },
             "solve run": {
                 "summary": "Run an OPC or ILT solver and optionally export layouts, printed contours, and metrology reports.",
                 "args": ["INPUT_PATH"],
@@ -284,6 +303,110 @@ def cmd_segment_inspect(
         _emit("segment inspect", data, as_json, lines)
     except Exception as exc:
         _emit_error("segment inspect", exc, as_json)
+
+
+@main.group("template")
+def grp_template() -> None:
+    """List, inspect, export, and run paired (lithography model + layout) benchmark templates."""
+
+
+@grp_template.command("list")
+@click.option("--json", "as_json", is_flag=True)
+def cmd_template_list(as_json: bool) -> None:
+    templates = [t.to_dict() for t in nopc.list_templates()]
+    lines = [
+        f"{t['id']:<26} k1={t['k1']:.2f} | {t['node_label']:<36} | {t['display_name']}"
+        for t in templates
+    ]
+    _emit("template list", {"templates": templates}, as_json, lines)
+
+
+@grp_template.command("inspect")
+@click.argument("template_id")
+@click.option("--json", "as_json", is_flag=True)
+def cmd_template_inspect(template_id: str, as_json: bool) -> None:
+    try:
+        tpl = nopc.load_template(template_id)
+        baseline = tpl.evaluate_baseline()
+        payload = {"template": tpl.to_dict(), "baseline": baseline}
+        m = baseline["metrics_unoptimized"]
+        c = baseline["counts"]
+        lines = [
+            f"{tpl.id}: {tpl.display_name} ({tpl.node_label})",
+            f"Layer {baseline['layer']} | k1={tpl.k1:.3f} | pixel={tpl.pixel_nm:g} nm | "
+            f"Polygons={c['polygons']} | MEPs={c['meps']} (crossings={c['meps_with_crossing']})",
+            f"Unoptimized: L2={m['l2_error_pixels']:.0f} px | PVBand={m['pvband_nm2']:.0f} nm^2 | "
+            f"Mean |EPE|={m['mean_abs_epe_nm']:.2f} nm (viol={m['epe_violations']}/{m['total_meps']})",
+        ]
+        _emit("template inspect", payload, as_json, lines)
+    except Exception as exc:
+        _emit_error("template inspect", exc, as_json)
+
+
+@grp_template.command("export")
+@click.argument("template_id")
+@click.argument("output_dir", type=click.Path(file_okay=False))
+@click.option("--format", "fmt", default="oas", type=click.Choice(["oas", "gds"]), show_default=True)
+@click.option("--json", "as_json", is_flag=True)
+def cmd_template_export(template_id: str, output_dir: str, fmt: str, as_json: bool) -> None:
+    try:
+        tpl = nopc.load_template(template_id)
+        files = tpl.export_bundle(output_dir, fmt=fmt)
+        data = {
+            "template_id": tpl.id,
+            "layout": str(files["layout"]),
+            "recipe": str(files["recipe"]),
+        }
+        lines = [
+            f"Exported template '{tpl.id}':",
+            f"  Layout: {files['layout']}",
+            f"  Recipe: {files['recipe']}",
+        ]
+        _emit("template export", data, as_json, lines)
+    except Exception as exc:
+        _emit_error("template export", exc, as_json)
+
+
+@grp_template.command("run")
+@click.argument("template_id")
+@click.option("--solver", default="ilt_mosaic", show_default=True)
+@click.option("--max-iters", default=None, type=int)
+@click.option("--output-dir", default=None, type=click.Path(file_okay=False))
+@click.option("--json", "as_json", is_flag=True)
+def cmd_template_run(
+    template_id: str,
+    solver: str,
+    max_iters: int | None,
+    output_dir: str | None,
+    as_json: bool,
+) -> None:
+    try:
+        tpl = nopc.load_template(template_id)
+        overrides = {"max_iters": max_iters} if max_iters is not None else None
+        res = tpl.run_solver(solver=solver, solver_overrides=overrides)
+        payload = res.summary_dict()
+        payload["template_id"] = tpl.id
+        payload["k1"] = round(tpl.k1, 4)
+        payload["mask_complexity"] = res.mask_complexity()
+        if output_dir is not None:
+            out_path = Path(output_dir)
+            out_path.mkdir(parents=True, exist_ok=True)
+            review_path, _ = res.save_opc_review_layout(out_path / f"{tpl.id}_{solver}_review.oas")
+            report_path = res.save_report_markdown(out_path / f"{tpl.id}_{solver}_report.md")
+            payload["exports"] = {"review_layout": str(review_path), "report": str(report_path)}
+        mb, ma = res.metrics_before, res.metrics_after
+        cplx = payload["mask_complexity"]
+        lines = [
+            f"Template '{tpl.id}' ({tpl.node_label}) | Solver '{solver}'",
+            f"L2: {mb['l2_error_pixels']:.0f} -> {ma['l2_error_pixels']:.0f} px | "
+            f"PVBand: {mb['pvband_nm2']:.0f} -> {ma['pvband_nm2']:.0f} nm^2 | "
+            f"Mean |EPE|: {mb['mean_abs_epe_nm']:.2f} -> {ma['mean_abs_epe_nm']:.2f} nm",
+            f"Mask: MSA={cplx['min_shape_area_nm2']:.0f} nm^2 | #Shots={cplx['shot_count']} | "
+            f"Runtime={res.total_runtime_ms:.1f} ms",
+        ]
+        _emit("template run", payload, as_json, lines)
+    except Exception as exc:
+        _emit_error("template run", exc, as_json)
 
 
 @main.group("solve")

@@ -112,12 +112,13 @@ jobs:
           python -c "import glob, subprocess, sys; whls = glob.glob('dist-ci/*.whl'); assert whls; subprocess.check_call([sys.executable, '-m', 'pip', 'install', '--force-reinstall', whls[0]])"
 
       - name: Lint Python sources with Ruff
-        run: ruff check python tests examples
+        run: ruff check python tests examples papers
 
-      - name: Run Pytest (Core, 6 Solvers, Custom Solver, CLI, REPL, Batch, MCP)
+      - name: Run Pytest (Core, 6 Solvers, Custom Solver, Ops, Templates, Papers, CLI, REPL, Batch, MCP)
         run: pytest -v
 
-      - name: Smoke-test CLI self-discovery & custom solver script
+      - name: Smoke-test CLI self-discovery, templates & custom solver script
         run: |
           python -c "import json, subprocess; d = json.loads(subprocess.check_output(['nanoopc', 'describe', '--json'])); assert d['status'] == 'ok'"
+          python -c "import json, subprocess; d = json.loads(subprocess.check_output(['nanoopc', 'template', 'list', '--json'])); assert d['status'] == 'ok' and len(d['data']['templates']) >= 8"
           python examples/scripts/custom_solver_demo.py

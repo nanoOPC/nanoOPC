@@ -30,4 +30,9 @@
 
 # 运行 25 行 Python 自定义 Nesterov ILT 求解器（底层调用 Rust SOCS 伴随梯度）
 .venv/bin/python examples/scripts/custom_solver_demo.py
+
+# 在成对光刻模型+版图模板上对比全部 8 篇学术论文复现
+.venv/bin/python papers/benchmark_papers.py --templates iccad13_m1_193i via_array_193i_quasar
 ```
+
+全部 8 篇同行评审论文复现与 BibTeX 详见 [`papers/README.zh-CN.md`](../papers/README.zh-CN.md)；成对标定模板与完整接口详见 [`docs/zh-CN/api_reference.md`](../docs/zh-CN/api_reference.md)。

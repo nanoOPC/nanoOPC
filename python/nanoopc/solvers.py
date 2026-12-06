@@ -49,6 +49,22 @@ def reconstruct_polygons(
     return list(_core.reconstruct_polygons(json.dumps(segmentation), shifts_nm, float(grid_snap_nm)))
 
 
+def check_mask_rules(
+    polygons: list[Polygon],
+    *,
+    min_width_nm: float = 28.0,
+    min_space_nm: float = 28.0,
+    target_polygon_count: int | None = None,
+) -> dict[str, Any]:
+    """Run Rust integer-DBU Mask Rule Checking (min width, min space, topology) on mask polygons."""
+    expected_count = len(polygons) if target_polygon_count is None else int(target_polygon_count)
+    return json.loads(
+        _core.check_mask_rules_json(
+            polygons, float(min_width_nm), float(min_space_nm), expected_count
+        )
+    )
+
+
 class BaseSolver(ABC):
     """Base class for user-defined Python OPC or ILT solvers.
 

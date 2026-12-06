@@ -340,16 +340,15 @@ pub fn evaluate_mask_full(
     let n = sim.grid.len();
     let px_area = sim.grid.pixel_nm * sim.grid.pixel_nm;
 
-    let mut aerials = Vec::with_capacity(sim.corners.len());
+    let aerials = sim.simulate_all_corners(mask);
     let mut corner_metrics = Vec::with_capacity(sim.corners.len());
     let mut nominal_meps = Vec::new();
 
     let mut union_print = vec![0.0f64; n];
     let mut inter_print = vec![1.0f64; n];
 
-    for (idx, compiled) in sim.corners.iter().enumerate() {
-        let aerial = sim.simulate_corner(mask, idx);
-        let printed = sim.params.resist.apply_binary(&aerial);
+    for (idx, (compiled, aerial)) in sim.corners.iter().zip(aerials.iter()).enumerate() {
+        let printed = sim.params.resist.apply_binary(aerial);
 
         let mut l2_px = 0.0;
         for i in 0..n {
@@ -364,7 +363,7 @@ pub fn evaluate_mask_full(
 
         let meps = evaluate_meps(
             mep_sites,
-            &aerial,
+            aerial,
             &sim.grid,
             &sim.params.resist,
             epe_tolerance_nm,
@@ -386,7 +385,6 @@ pub fn evaluate_mask_full(
         if idx == 0 {
             nominal_meps = meps;
         }
-        aerials.push(aerial);
     }
 
     let pvband_pixels: f64 = union_print

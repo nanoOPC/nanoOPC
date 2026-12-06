@@ -1,0 +1,32 @@
+cff-version: 1.2.0
+title: "nanoOPC: Open-Source Computational Lithography (OPC & ILT) Platform"
+message: "If you use nanoOPC in academic research, benchmarks, or teaching, please cite it using these metadata."
+type: software
+authors:
+  - name: "nanoOPC Contributors"
+version: "0.5.0"
+license: MIT
+repository-code: "https://github.com/nanoOPC/nanoOPC"
+url: "https://github.com/nanoOPC/nanoOPC"
+abstract: >-
+  nanoOPC is a clean-room, MIT-licensed computational lithography platform written in Rust and Python
+  for Optical Proximity Correction (OPC), Inverse Lithography Technology (ILT), SRAF generation, and
+  integer-DBU OASIS/GDSII layout metrology. It features an exact band-limited sub-grid Hopkins/SOCS
+  optical simulator with analytical adjoints (VJP), physically calibrated paired optical-model and
+  layout templates, reproducible implementations of peer-reviewed OPC/ILT papers, a cross-platform
+  native Rust GUI, a JSON-first CLI, and an MCP server.
+keywords:
+  - computational-lithography
+  - optical-proximity-correction
+  - inverse-lithography
+  - opc
+  - ilt
+  - sraf
+  - hopkins-socs
+  - oasis
+  - gdsii
+  - eda
+  - semiconductor-manufacturing
+  - photomask
+  - rust
+  - python

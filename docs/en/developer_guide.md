@@ -51,6 +51,24 @@ Pass an OASIS/GDSII path, a `LayoutClip`, or nanometer polygons. To choose the l
 
 For a fully custom optimization loop, use `BaseSolver` with `@nopc.register_solver(...)`. [Class-based example](../../examples/scripts/custom_solver_demo.py).
 
+### Research & Paper Reproduction APIs (`nanoopc.ops`, Multi-Corner Adjoints, Multi-Level Warm Starts)
+
+To reproduce modern OPC/ILT papers concisely in pure Python + NumPy (without PyTorch or OpenCV), `nanoOPC` provides composable building blocks backed by the Rust SOCS FFT engine:
+
+- **Paired lithography model + layout templates (`list_templates`, `load_template`, `register_template`, `BenchmarkTemplate`)**: Physically calibrated pairings of optical/resist/process-window recipes with CD-matched layouts (`iccad13_m1_193i`, `via_array_193i_quasar`, `iso_dense_193dry_dipole`, `sky130_inv1_li1_krf248`, `sky130_inv1_poly_krf248`, and canonical clips). Each template exposes `k1`, `load_clip()`, `build_model()`, `evaluate_baseline()`, `run_solver()`, `run_opc()`, `run_ilt()`, and `export_bundle()` — and is also accessible from CLI (`nanoopc template list/inspect/export/run`) and MCP (`list_templates`, `inspect_template`, `run_template`, `nanoopc://templates`).
+- **Multi-corner lithographic loss & cached Rust SOCS adjoint (`OpticalModel.forward_with_vjp`, `OpticalModel.litho_loss_and_grad`, `PixelIteration.litho_gradient`)**: Reuses cached Rust coherent fields (`ForwardCache`) to eliminate duplicate forward FFTs (~1.8x speedup), computing nominal $L_2$/$L_4$ error, PVBand $\|Z_{\text{outer}} - Z_{\text{inner}}\|_2^2$, corner fidelity, and optional spatial attention weighting in one call. `make_torch_litho_layer` also supports batched `(B, 1, H, W)` tensors with cached backward passes for GAN-OPC / Neural-ILT / DevelSet training.
+- **Differentiable edge gradients (`EdgeIteration.segment_gradient`, `sample_at_segments`)**: Projects multi-corner optical adjoints and DiffOPC-style normal-strip EPE gradients directly onto shifted Manhattan edge segments (`use_current_position=True`).
+- **Physical-coordinate transforms & Multi-Level warm starts (`OpticalModel.world_to_grid`, `grid_to_world`, `boxes_to_polygons`, `sample_field`, `resample_field`, `run_ilt(..., initial_mask=...)`)**: Pass a coarse-stage `RunResult` directly as `initial_mask=coarse` to warm-start a fine-grid `run_ilt` run with exact nanometer alignment across different FFT grid sizes while keeping `metrics_before` measured on the original target.
+- **Differentiable mask operators, optimizers, level-set & SRAF primitives (`nanoopc.ops`)**:
+  - Parameterizations & filters: `sigmoid_mask` (with shift `offset=0.5`), `inverse_sigmoid_mask`, `box_filter` + `box_filter_vjp`, `block_max_filter`.
+  - Differentiable morphology: `disc_kernel`, `dilate`, `erode`, `opening`, `closing` (all with `return_vjp=True`), `curvilinear_retarget` (CurvyILT CDR), `curvilinear_morph_filter`, and `spatial_attention_map` (A2-ILT).
+  - Regularizers & level-set primitives: `tv_loss_and_grad`, `binarization_loss_and_grad`, `high_freq_loss_and_grad` (CurvyILT Eq. 14), `curvature_loss_and_grad`, `signed_distance_field`, `reinitialize_sdf`, `mean_curvature_flow`, and `gradient_magnitude`.
+  - Optimizers (unified `param = param - opt.step(...)` interface): `AdamOptimizer`, `SACGOptimizer` (PRP–FR hybrid conjugate gradient + momentum + CFL step, Yu et al. TCAD'23), and `HutchinsonSecondOrderOptimizer` (Rademacher diagonal-Hessian EMA + gradient modulation, Zheng et al. DATE'26).
+  - Constraint-aware SRAF generation (CTM-SRAF, Yu et al. TCAD'23): `sraf_safe_region`, `select_sraf_seeds` (0-1 IQP with exact line search), `evolve_sraf_boxes`, and `filter_printable_srafs`.
+- **Paper-standard mask manufacturability metrics (`RunResult.mask_complexity()`, `ops.mask_complexity`, `check_mask_rules`)**: Reports island count, Minimum Shape Area (MSA), Minimum Shape Distance (MSD), Manhattan horizontal-strip `#Shots`, area, and perimeter alongside wafer EPE, L2, and PVBand.
+
+See runnable reproductions of **DiffOPC (ICCAD'24)**, **CurvyILT (ISPD'25)**, **A2-ILT (DAC'22)**, **Multi-Level ILT (DAC'23)**, **GPU-LevelSet (TCAD'23)**, **CTM-SRAF (TCAD'23)**, **2nd-Order ILT (DATE'26)**, and **Neural-ILT / GAN-OPC (TCAD'20/'22)** in [`papers/`](../../papers/README.md), and the full Python API manual in [API Reference](api_reference.md).
+
 ## 2. `layouttk` & PyTorch Interoperability
 
 - **From `layouttk.Layout` / `Region` / `PolygonBatch`**:
